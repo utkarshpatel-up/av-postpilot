@@ -67,6 +67,7 @@ function go(page) {
   if (page === 'scene' && status.connected && status.project) loadSceneTimelines();
   if (page === 'night' && typeof nLoadLists === 'function') nLoadLists();
   if (page === 'handbrake' && typeof hbRenderForm === 'function') hbRenderForm();
+  if (page === 'mts' && typeof mtsRenderForm === 'function') mtsRenderForm();
   if (page === 'quietlift' && typeof qlOpen === 'function') qlOpen();
   if (page === 'feedback' && typeof fcOpen === 'function') fcOpen();
   if (page === 'episodes') {

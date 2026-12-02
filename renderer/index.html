@@ -37,6 +37,8 @@
         <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Night Queue<span class="soon hidden" id="nav-night-badge"></span></button>
       <button class="nav" data-page="handbrake">
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="14" rx="2"/><path d="M3 9h11M3 15h11M17 9l4 3-4 3"/></svg>HandBrake<span class="soon hidden" id="nav-hb-badge"></span></button>
+      <button class="nav" data-page="mts">
+        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="8" height="10" rx="1.5"/><rect x="14" y="7" width="8" height="10" rx="1.5"/><path d="M10 12h4"/></svg>MTS Stitch<span class="soon hidden" id="nav-mts-badge"></span></button>
       <button class="nav" data-page="feedback">
         <svg viewBox="0 0 24 24"><path d="M2 12h3l2-5 2 10 2-5h2"/><path d="M16 4v16M16 9h5M16 15h5"/></svg>Feedback Cutter</button>
       <button class="nav" data-page="quietlift">
@@ -615,6 +617,35 @@
           <label class="check inline"><input type="checkbox" id="hb-show-skipped"> Show skipped</label>
         </div>
         <div id="hb-items"><div class="empty">Click "Preview" to see what will be converted, copied and skipped.</div></div>
+      </div>
+    </section>
+
+    <!-- ================================================= MTS Stitch -->
+    <section class="page" id="page-mts">
+      <h1>MTS Stitch</h1>
+      <p class="lead">AVCHD cameras split a long recording into several .MTS clips (00085.MTS, 00086.MTS …). This joins each recording back into one file, the same as <code>copy /b</code>: no re-encoding, no quality loss. The card is only read, never written.</p>
+
+      <div class="card">
+        <div class="card-label">Folders</div>
+        <div class="row"><label for="mts-card">Camera card</label><input type="text" id="mts-card" class="grow" placeholder="the card (e.g. F:\) or its PRIVATE\AVCHD\BDMV\STREAM folder"><button class="btn" data-mts-browse="cardDir">Browse…</button></div>
+        <div class="row"><label for="mts-out">Output folder</label><input type="text" id="mts-out" class="grow" placeholder="a folder on another drive, e.g. D:\Stitched"><button class="btn" data-mts-browse="outDir">Browse…</button></div>
+        <label class="check"><input type="checkbox" id="mts-singles"> Also copy recordings that are a single clip (as …_Full.MTS)</label>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <button class="btn" id="mts-scan">Scan card</button>
+          <button class="btn primary" id="mts-start">Stitch</button>
+          <button class="btn" id="mts-cancel">Cancel</button>
+          <span class="muted small" id="mts-summary"></span>
+        </div>
+        <div id="mts-progress" class="hidden"><div class="bar" style="width:100%"><i id="mts-bar"></i></div><div class="small" id="mts-current"></div></div>
+        <p class="muted small" id="mts-how"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-label" id="mts-list-label">Recordings</div></div>
+        <div id="mts-items"><div class="empty">Click "Scan card" to see the recordings on the card.</div></div>
       </div>
     </section>
 
@@ -1208,6 +1239,7 @@
   <script src="premiere.js"></script>
   <script src="night.js"></script>
   <script src="handbrake.js"></script>
+  <script src="mts.js"></script>
   <script src="projectfiles.js"></script>
   <script src="quietlift.js"></script>
   <script src="feedback.js"></script>
