@@ -146,3 +146,49 @@ test('stitch: progress is reported once per whole percent', async () => {
   assert.strictEqual(new Set(seen).size, seen.length);
   assert.strictEqual(seen[seen.length - 1], 100);
 });
+
+function playlistCard() { // 1+2 one recording (playlist), 3 a single clip
+  const c = card([['00001.MTS', 300000, T0], ['00002.MTS', 300000, T0 + 60], ['00003.MTS', 50, T0 + 120]]);
+  const plDir = path.join(path.dirname(c.stream), 'PLAYLIST');
+  fs.mkdirSync(plDir);
+  fs.writeFileSync(path.join(plDir, '00000.MPL'), mpl([[1, 1], [2, 5], [3, 1]]));
+  return c;
+}
+
+test('MtsStitcher: scan, stitch, singles left alone unless asked', async () => {
+  const { root } = playlistCard();
+  const s = { cardDir: '', outDir: '' };
+  const events = [];
+  const st = new m.MtsStitcher({ getSettings: () => s, onChange: (x) => events.push(x) });
+  assert.throws(() => st.scan(), /camera card/);
+  assert.match((await st.start()).error, /output folder/);
+  s.cardDir = root;
+  const r = st.scan();
+  assert.strictEqual(r.usedPlaylist, true);
+  assert.strictEqual(r.clipCount, 3);
+  assert.deepStrictEqual(r.groups.map((g) => [g.outName, g.clips.length, g.willStitch]), [['00001_Full.MTS', 2, true], ['00003_Full.MTS', 1, false]]);
+  s.outDir = tmp();
+  const res = await st.start();
+  assert.deepStrictEqual([res.ok, res.cancelled, res.done, res.failed, res.skipped], [true, false, 1, 0, 1]);
+  assert.deepStrictEqual(fs.readdirSync(s.outDir), ['00001_Full.MTS']);
+  assert.strictEqual(fs.statSync(path.join(s.outDir, '00001_Full.MTS')).size, 600000);
+  assert.ok(events.some((e) => e.running) && !events[events.length - 1].running);
+  // again: the file exists, so that one fails; singles now included
+  s.includeSingles = true;
+  const res2 = await st.start();
+  assert.deepStrictEqual([res2.done, res2.failed], [1, 1]);
+  assert.match(st.summary().items[0].error, /already exists/);
+});
+
+test('MtsStitcher: cancel stops the run and leaves no partial file', async () => {
+  const { root } = playlistCard();
+  const s = { cardDir: root, outDir: tmp(), includeSingles: true };
+  let st;
+  st = new m.MtsStitcher({ getSettings: () => s, onChange: (x) => { if (x.items.some((i) => i.state === 'running' && i.pct > 0)) st.cancel(); } });
+  const res = await st.start();
+  assert.strictEqual(res.cancelled, true);
+  assert.strictEqual(res.done, 0);
+  assert.ok(st.summary().items.every((i) => i.state === 'skipped' && i.error === 'Cancelled'));
+  assert.deepStrictEqual(fs.readdirSync(s.outDir), []);
+  assert.strictEqual(st.running, false);
+});

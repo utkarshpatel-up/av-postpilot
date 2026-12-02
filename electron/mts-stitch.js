@@ -173,4 +173,73 @@ async function stitchAll(groups, destDir, { includeSingles = false, ...opts } = 
   return results;
 }
 
-module.exports = { findStream, listClips, parseMpl, readPlaylist, groupRecordings, scan, stitch, stitchAll, SPLIT_MIN_BYTES, MAX_GAP_MS };
+// The MTS Stitch page's runs: one at a time, progress per recording, cancel. getSettings() -> settings.mtsStitch.
+const DEFAULTS = { cardDir: '', outDir: '', includeSingles: false };
+class MtsStitcher {
+  constructor({ getSettings, log = () => {}, onChange = () => {} }) {
+    Object.assign(this, { getSettings, log, onChange });
+    this.running = false; this.items = []; this.controller = null; this.error = ''; this.outDir = '';
+  }
+
+  summary() {
+    const count = (k) => this.items.filter((i) => i.state === k).length;
+    return { running: this.running, error: this.error, outDir: this.outDir, items: this.items,
+      counts: { total: this.items.length, done: count('done'), failed: count('failed'), skipped: count('skipped'), waiting: count('waiting') } };
+  }
+
+  // What is on the card: each recording with its clips, and whether the playlist or the size guess grouped it.
+  scan() {
+    const s = { ...DEFAULTS, ...this.getSettings() };
+    if (!s.cardDir) throw new Error('Choose the camera card (or its STREAM folder) first');
+    const r = scan(s.cardDir);
+    return { stream: r.stream, usedPlaylist: r.usedPlaylist, clipCount: r.clips.length, groups: r.groups.map((g) => view(g, s.includeSingles)) };
+  }
+
+  async start() {
+    if (this.running) return { ok: false, error: 'Already stitching' };
+    const s = { ...DEFAULTS, ...this.getSettings() };
+    let found;
+    try {
+      if (!s.outDir) throw new Error('Choose the output folder first');
+      found = scan(s.cardDir || '');
+    } catch (err) { return { ok: false, error: err.message }; }
+    this.controller = new AbortController();
+    Object.assign(this, { running: true, error: '', outDir: path.resolve(s.outDir) });
+    this.items = found.groups.map((g) => ({ ...view(g, s.includeSingles), state: g.clips.length > 1 || s.includeSingles ? 'waiting' : 'skipped' }));
+    this.onChange(this.summary());
+    const work = found.groups.filter((g) => g.clips.length > 1 || s.includeSingles);
+    this.log('info', `MTS Stitch: ${work.length} recording(s) from ${found.stream} to ${this.outDir}`);
+    for (const g of work) {
+      const item = this.items.find((i) => i.outName === g.outName);
+      if (this.controller.signal.aborted) break;
+      item.state = 'running'; item.pct = 0;
+      this.onChange(this.summary());
+      try {
+        const r = await stitch(g, this.outDir, { signal: this.controller.signal, onProgress: ({ percent }) => { item.pct = percent; this.onChange(this.summary()); } });
+        Object.assign(item, { state: 'done', outPath: r.outPath, pct: 100 });
+        this.log('info', `MTS Stitch: ${g.clips.length} clip(s) -> ${r.outPath}`);
+      } catch (err) {
+        const cancelled = this.controller.signal.aborted;
+        Object.assign(item, { state: cancelled ? 'skipped' : 'failed', error: cancelled ? 'Cancelled' : err.message });
+        if (!cancelled) this.log('error', `MTS Stitch: ${g.outName}: ${err.message}`);
+      }
+      this.onChange(this.summary());
+    }
+    this.items.filter((i) => i.state === 'waiting').forEach((i) => { i.state = 'skipped'; i.error = 'Cancelled'; });
+    const cancelled = this.controller.signal.aborted;
+    this.running = false; this.controller = null;
+    const c = this.summary().counts;
+    this.log(c.failed ? 'warn' : 'info', `MTS Stitch ${cancelled ? 'cancelled' : 'finished'}: ${c.done} done, ${c.failed} failed`);
+    this.onChange(this.summary());
+    return { ok: true, cancelled, ...c };
+  }
+
+  cancel() { this.controller?.abort(); }
+}
+// A recording as the page shows it (no clip objects with fs details beyond name and size)
+const view = (g, includeSingles) => ({
+  outName: g.outName, size: g.totalSize, clips: g.clips.map((c) => ({ name: c.name, size: c.size })),
+  willStitch: g.clips.length > 1 || includeSingles,
+});
+
+module.exports = { findStream, listClips, parseMpl, readPlaylist, groupRecordings, scan, stitch, stitchAll, SPLIT_MIN_BYTES, MAX_GAP_MS, MtsStitcher, DEFAULTS };

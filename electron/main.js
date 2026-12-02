@@ -24,6 +24,7 @@ const { QuietLift, DEFAULTS: QUIET_LIFT_DEFAULTS, installScripts: installQuietLi
 const feedbackCutter = require('./feedbackcutter');
 const { withFfmpegOnPath } = require('./ffmpeg');
 const { readLut } = require('./lut-convert');
+const { MtsStitcher, DEFAULTS: MTS_DEFAULTS } = require('./mts-stitch');
 const toResolve = require('./toresolve');
 const projectAudio = require('./project-audio');
 const { Stabilization } = require('./stabilization');
@@ -78,6 +79,7 @@ const DEFAULTS = {
   stab: { afterQueue: 'nothing', shutdownSeconds: 60, removeMarkers: false },
   night: { afterQueue: 'nothing', shutdownSeconds: 60 },
   handbrake: HANDBRAKE_DEFAULTS,
+  mtsStitch: MTS_DEFAULTS,
   quietLift: QUIET_LIFT_DEFAULTS,
   feedbackCutter: feedbackCutter.DEFAULTS,
   toResolve: toResolve.DEFAULTS,
@@ -121,6 +123,7 @@ function mergeSettings(s) {
     stab: { ...DEFAULTS.stab, ...(s.stab || {}) },
     night: { ...DEFAULTS.night, ...(s.night || {}) },
     handbrake: { ...DEFAULTS.handbrake, ...(s.handbrake || {}) },
+    mtsStitch: { ...DEFAULTS.mtsStitch, ...(s.mtsStitch || {}) },
     quietLift: { ...DEFAULTS.quietLift, ...(s.quietLift || {}) },
     feedbackCutter: { ...DEFAULTS.feedbackCutter, ...(s.feedbackCutter || {}) },
     toResolve: { ...DEFAULTS.toResolve, ...(s.toResolve || {}) },
@@ -464,6 +467,9 @@ const handbrake = new HandBrake({
   onQueueDone: afterQueue,
 });
 
+// MTS Stitch: joins AVCHD recordings the camera split into several clips. Only reads the card.
+const mtsStitcher = new MtsStitcher({ getSettings: () => settings.mtsStitch, log, onChange: (m) => send('mts', m) });
+
 // Encoder range window: frame rate + preview copies, made with the built-in HandBrakeCLI.
 const mediaPreview = new MediaPreview({ dir: path.join(DATA, 'previews'), findCli: () => findHandbrakeCli(settings.handbrake.cliPath) });
 
@@ -680,7 +686,7 @@ ipcMain.handle('library-backup', async (_e, action, options = {}) => {
 });
 // Automatic updates: never installs while anything is running or unsaved (install() asks this).
 function updateBusyReason() {
-  if (stabilization.running || encoder.running || night.running || sceneQueue.running || handbrake.running || autosaver.running || databaseBackup.running) return 'Finish or stop the running operation first, then restart to update';
+  if (stabilization.running || encoder.running || night.running || sceneQueue.running || handbrake.running || mtsStitcher.running || autosaver.running || databaseBackup.running) return 'Finish or stop the running operation first, then restart to update';
   if (status.rendering || renders.active || renders.settling || renders.hdBatch || renders.finished.length || renders.pendingCopies) return 'Wait for the current render to finish, then restart to update';
   if (premiere.busy || bridge.busy || quietLift.busy || feedback.busy || mediaPreview.child) return 'Wait for the current job to finish, then restart to update';
   if (shutdownAt) return 'Cancel the planned shutdown first, then restart to update';
@@ -1028,6 +1034,19 @@ ipcMain.handle('handbrake', async (_e, { action, args = {} }) => {
     return { ok: false, error: 'Unknown HandBrake action' };
   } catch (err) { return { ok: false, error: err.message }; }
 });
+ipcMain.handle('mts', async (_e, { action }) => {
+  try {
+    if (action === 'summary') return { ok: true, ...mtsStitcher.summary() };
+    if (action === 'scan') return { ok: true, ...mtsStitcher.scan() };
+    if (action === 'start') {
+      // Answer straight away: a card of recordings takes minutes; progress comes as 'mts' events
+      const r = mtsStitcher.start();
+      return Promise.race([r, new Promise((res) => setTimeout(() => res({ ok: true, started: true }), 300))]);
+    }
+    if (action === 'cancel') { mtsStitcher.cancel(); return { ok: true }; }
+    return { ok: false, error: 'Unknown MTS Stitch action' };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
 ipcMain.handle('enc-preview', async (_e, { action, file }) => {
   try {
     if (action === 'probe') {
@@ -1296,6 +1315,7 @@ app.on('before-quit', e => {
   if (encoder.running) { e.preventDefault(); log('warn', 'Stop Encoder and wait for the current file and project cleanup before quitting'); showWindow(); return; }
   if (databaseBackup.running) { e.preventDefault(); log('warn', 'Wait for the library backup to finish before quitting'); showWindow(); return; }
   if (handbrake.running) { e.preventDefault(); log('warn', 'Stop the HandBrake conversion before quitting'); showWindow(); return; }
+  if (mtsStitcher.running) { e.preventDefault(); log('warn', 'Cancel MTS Stitch before quitting'); showWindow(); return; }
   if (quietLift.busy) { e.preventDefault(); log('warn', 'Wait for Quiet Lift to finish before quitting'); showWindow(); return; }
   if (feedback.busy) { e.preventDefault(); log('warn', 'Wait for Feedback Cutter to finish before quitting'); showWindow(); return; }
   // (not in scripted developer checks: nobody is there to answer)
