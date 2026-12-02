@@ -33,12 +33,8 @@
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M10.5 7.5v5l4-2.5z"/></svg>Renders</button>
       <button class="nav" data-page="encoder">
         <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h9M4 18h9M16 14l5 3-5 3z"/></svg>Encoder<span class="soon hidden" id="nav-enc-badge"></span></button>
-      <button class="nav" data-page="night">
-        <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Night Queue<span class="soon hidden" id="nav-night-badge"></span></button>
       <button class="nav" data-page="handbrake">
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="14" rx="2"/><path d="M3 9h11M3 15h11M17 9l4 3-4 3"/></svg>HandBrake<span class="soon hidden" id="nav-hb-badge"></span></button>
-      <button class="nav" data-page="mts">
-        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="8" height="10" rx="1.5"/><rect x="14" y="7" width="8" height="10" rx="1.5"/><path d="M10 12h4"/></svg>MTS Stitch<span class="soon hidden" id="nav-mts-badge"></span></button>
       <button class="nav" data-page="feedback">
         <svg viewBox="0 0 24 24"><path d="M2 12h3l2-5 2 10 2-5h2"/><path d="M16 4v16M16 9h5M16 15h5"/></svg>Feedback Cutter</button>
       <button class="nav" data-page="quietlift">
@@ -47,6 +43,14 @@
         <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Notifications</button>
       <button class="nav" data-page="librarybackup">
         <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Library Backup</button>
+      <button class="nav-more" id="nav-more" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>Other<span class="nav-more-dot hidden" id="nav-more-dot"></span><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="nav-group" id="nav-other" hidden>
+        <button class="nav" data-page="night">
+          <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Night Queue<span class="soon hidden" id="nav-night-badge"></span></button>
+        <button class="nav" data-page="mts">
+          <svg viewBox="0 0 24 24"><rect x="2" y="7" width="8" height="10" rx="1.5"/><rect x="14" y="7" width="8" height="10" rx="1.5"/><path d="M10 12h4"/></svg>MTS Stitch<span class="soon hidden" id="nav-mts-badge"></span></button>
+      </div>
       <button class="nav" data-page="settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</button>
       <button class="nav" data-page="activity">

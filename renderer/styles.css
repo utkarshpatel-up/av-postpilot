@@ -78,6 +78,18 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   box-shadow: inset 0 0 0 1px rgba(139, 108, 255, 0.28);
 }
 .nav.active svg { color: var(--accent); }
+.nav-more {
+  display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 11px; margin-top: 4px;
+  background: none; border: 0; border-radius: 10px; color: var(--muted); font: inherit; font-weight: 500; text-align: left; cursor: pointer;
+}
+.nav-more:hover { background: var(--surface-2); color: var(--text); }
+.nav-more svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav-more .chev { margin-left: auto; width: 14px; height: 14px; transition: transform .15s; }
+.nav-more[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.nav-more-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.nav-group { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; margin-bottom: 4px; border-left: 1px solid var(--line); margin-left: 19px; }
+.nav-group[hidden] { display: none; }
+.nav-group .nav { padding-left: 9px; }
 .soon { margin-left: auto; font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 20px; background: rgba(139, 108, 255, 0.14); border: 1px solid rgba(139, 108, 255, 0.25); color: var(--accent); }
 .sidebar-foot {
   margin-top: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px;
