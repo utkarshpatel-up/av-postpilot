@@ -3,7 +3,7 @@
 const prNav = document.createElement('button');
 prNav.className = 'nav'; prNav.dataset.page = 'premiere';
 prNav.innerHTML = '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6M9 15l3 3 3-3"/></svg>Premiere Import';
-document.querySelector('.nav[data-page="newproject"]').after(prNav);
+$('nav-other').prepend(prNav); // under Other: not used every day
 prNav.addEventListener('click', () => go('premiere'));
 
 let pr = { report: null, imported: {}, busy: false };

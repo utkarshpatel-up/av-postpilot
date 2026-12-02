@@ -58,6 +58,7 @@ function go(page) {
   document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
   document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === `page-${page}`));
   try { localStorage.setItem('last-page', page); } catch {}
+  if ($('nav-other').querySelector(`.nav[data-page="${page}"]`)) navOther(true);
   if (page === 'autosave') refreshDestChecks();
   if (page === 'newproject') renderNewProject();
   if (page === 'notify') renderNotify();
@@ -76,6 +77,22 @@ function go(page) {
   }
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.page)));
+
+// "Other": pages not used every day (Premiere Import, Night Queue, MTS Stitch), folded away above Settings.
+// Opens when one of them is shown; a dot on it means one of them is busy while it is folded.
+function navOther(open) {
+  $('nav-other').hidden = !open;
+  $('nav-more').setAttribute('aria-expanded', String(open));
+  try { localStorage.setItem('nav-other-open', open ? '1' : ''); } catch {}
+  navOtherDot();
+}
+function navOtherDot() {
+  const busy = [...$('nav-other').querySelectorAll('.soon')].some((b) => !b.classList.contains('hidden'));
+  $('nav-more-dot').classList.toggle('hidden', !busy || !$('nav-other').hidden);
+}
+$('nav-more').addEventListener('click', () => navOther($('nav-other').hidden));
+new MutationObserver(navOtherDot).observe($('nav-other'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+try { if (localStorage.getItem('nav-other-open')) navOther(true); } catch {}
 document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => go(b.dataset.goto)));
 
 // ------------------------------------------------------------------ dashboard
