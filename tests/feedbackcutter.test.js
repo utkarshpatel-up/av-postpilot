@@ -84,13 +84,13 @@ test('the built engine counts as out of date once a source file changes', () => 
     fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
     fs.writeFileSync(path.join(root, f), f);
   }
-  assert.strictEqual(fc.builtEngineOutdated(root), false);   // never built: nothing to go out of date
-  const stamp = path.join(fc.engineDir(root), 'SOURCES');
+  assert.strictEqual(fc.builtEngineOutdated(root, 'win32'), false);   // never built: nothing to go out of date
+  const stamp = path.join(fc.engineDir(root, 'win32'), 'SOURCES');
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, `${fc.engineDigest(root)}\n`);
-  assert.strictEqual(fc.builtEngineOutdated(root), false);
+  assert.strictEqual(fc.builtEngineOutdated(root, 'win32'), false);
   fs.appendFileSync(path.join(root, 'electron/quietlift/quiet_lift.py'), '# edited');
-  assert.strictEqual(fc.builtEngineOutdated(root), true);
+  assert.strictEqual(fc.builtEngineOutdated(root, 'win32'), true);
 });
 
 const BUILTIN = fc.bundledEngine();
@@ -162,6 +162,30 @@ test("a held note's overtones are not ticked as feedback, the ring still is", { 
     const picked = r.events.filter((e) => e.selected);
     assert.ok(picked.some((e) => Math.abs(e.freq - 3000) < 60), JSON.stringify(r.events));
     assert.deepStrictEqual(picked.filter((e) => Math.abs(e.freq - 3000) >= 60), [], 'only the ring is ticked');
+  } finally {
+    engine.stop();
+  }
+});
+
+test('sub-frame clips support analysis and manual cuts without changing length', { skip: !hasEngine }, async () => {
+  const dir = tmp();
+  const input = path.join(dir, 'short.wav');
+  ringWav(input);
+  const wav = fs.readFileSync(input).subarray(0, 44 + 2000);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.writeUInt32LE(2000, 40);
+  fs.writeFileSync(input, wav);
+  const engine = fc.createEngine({
+    script: fc.installScripts(path.join(dir, 'engine')), workDir: path.join(dir, 'work'), getPython: () => PYTHON,
+  });
+  try {
+    const r = await engine.call('analyze', { path: input });
+    assert.deepStrictEqual(r.events, []);
+    const events = [{ manual: true, t_start: 0, t_end: r.duration, freq: 3000, freq_lo: 2800, freq_hi: 3200 }];
+    await engine.call('renotch', { job: r.job, events });
+    const cleaned = fs.readFileSync(path.join(r.dir, 'cleaned.wav'));
+    assert.strictEqual(cleaned.readUInt32LE(cleaned.indexOf('data') + 4), 2000);
+    assert.ok(!cleaned.subarray(-2000).equals(wav.subarray(44)));
   } finally {
     engine.stop();
   }
