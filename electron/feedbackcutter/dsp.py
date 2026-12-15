@@ -184,6 +184,8 @@ def _win(p):
 
 
 def _stft(x, sr, p):
+    if len(x) < p["n_fft"]:
+        x = np.pad(x, (0, p["n_fft"] - len(x)))
     return stft(x, fs=sr, window=_win(p), nperseg=p["n_fft"],
                 noverlap=p["n_fft"] - p["hop"])
 
@@ -244,6 +246,8 @@ def _median_env(magdb, size):
 
 
 def detect_in_array(mono, sr, p, t_offset=0.0):
+    if len(mono) < p["n_fft"]:
+        return []  # No full analysis frame to establish a persistent tone.
     f, t, Z = _stft(mono, sr, p)
     mag = np.abs(Z)
     magdb = 20 * np.log10(mag + 1e-9)
@@ -500,7 +504,7 @@ def _coarse_cols(mono, sr, t0, cols_per_s, nfft=2048):
     for s in range(0, max(1, len(mono) - nfft + 1), hop):
         seg = mono[s:s + nfft]
         if len(seg) < nfft:
-            break
+            seg = np.pad(seg, (0, nfft - len(seg)))
         cols.append(20 * np.log10(np.abs(np.fft.rfft(seg * win)) + 1e-9))
         times.append(t0 + (s + nfft / 2) / sr)
     return cols, times
@@ -551,6 +555,9 @@ def _render_spec(path, cols, times, f, fmax, dur, title, cap=None, bare=False):
     image is zoomed (baked-in matplotlib labels smear on horizontal zoom)."""
     if not cols:
         cols, times = [np.full(len(f), -120.0)], [0.0]
+    if len(cols) == 1:
+        # A single center gives pcolormesh a zero-width cell.
+        cols, times = cols * 2, [dur / 4, 3 * dur / 4]
     S = np.column_stack(cols)
     t = np.asarray(times)
     S, t = _pool_cols(S, t, cap)          # cap draw cost on long files (display only)

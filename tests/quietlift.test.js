@@ -168,3 +168,34 @@ test('analyze, skip and render through the real engine', { skip: !hasEngine && '
     ql.stop();
   }
 });
+
+test('identical mics and silence fall back to single-mic analysis', { skip: !hasEngine }, async () => {
+  const dir = tmp();
+  const input = path.join(dir, 'take.wav');
+  speechWav(input);
+  const ql = new QuietLift({ script: installScripts(path.join(dir, 'engine')), getPython: () => PYTHON });
+  try {
+    const options = { min_len: 5 };
+    const single = await ql.call('analyze', { input, options });
+    assert.ok(single.stretches.length);
+    const both = await ql.call('analyze', { input, other: input, options });
+    assert.deepStrictEqual(both.stretches, single.stretches);
+    await ql.call('render', { output: path.join(dir, 'out.wav'), skipped: [], mark_input: false });
+    fs.writeFileSync(input, fs.readFileSync(input).fill(0, 44));
+    const silent = await ql.call('analyze', { input, other: input, options });
+    assert.deepStrictEqual(silent.stretches, []);
+  } finally {
+    ql.stop();
+  }
+});
+
+test('fixed-point gain protects peaks in adjacent hops during interpolation', { skip: !hasEngine }, () => {
+  execFileSync(PYTHON, ['-B', '-c', `
+from types import SimpleNamespace
+import numpy as np
+from quiet_lift import unclipped_gain
+a = SimpleNamespace(info=SimpleNamespace(subtype="PCM_16"))
+gain = unclipped_gain(a, np.array([0., 12., 0.]), np.array([-2., -30., -3.]))
+assert 0 < gain[1] <= 3.8, gain
+`], { cwd: path.join(__dirname, '../electron/quietlift') });
+});

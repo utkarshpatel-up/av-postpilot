@@ -199,15 +199,20 @@ def analyze(args, log=print):
         D = L1 - Lx  # >0: this mic louder than the other one
         act = (L1 > np.percentile(L1, 10) + 12) | (Lx > np.percentile(Lx, 10) + 12)
         d = D[act]
-        c1, c2 = np.percentile(d, 20), np.percentile(d, 80)
-        for _ in range(20):  # 2-cluster split: "me talking" vs "them talking"
+        if not d.size or np.ptp(d) < 1e-4:
+            log("WARNING: No distinct speaker levels found. Skipping the other mic check.")
+        else:
+            c1, c2 = np.percentile(d, [20, 80])
+            if c1 == c2:
+                c1, c2 = d.min(), d.max()
+            for _ in range(20):  # 2-cluster split: "me talking" vs "them talking"
+                mid = (c1 + c2) / 2
+                c1, c2 = d[d <= mid].mean(), d[d > mid].mean()
             mid = (c1 + c2) / 2
-            c1, c2 = d[d <= mid].mean(), d[d > mid].mean()
-        mid = (c1 + c2) / 2
-        mine = D > mid
-        own &= mine
-        log(f"Speaker check: your mic is {c2:+.1f} dB vs theirs when you talk, {c1:+.1f} dB when they talk "
-            f"(split at {mid:+.1f} dB). They talk {100 * (act & ~mine).sum() / max(act.sum(), 1):.0f}% of the active time.")
+            mine = D > mid
+            own &= mine
+            log(f"Speaker check: your mic is {c2:+.1f} dB vs theirs when you talk, {c1:+.1f} dB when they talk "
+                f"(split at {mid:+.1f} dB). They talk {100 * (act & ~mine).sum() / max(act.sum(), 1):.0f}% of the active time.")
 
     Lown = np.where(own, L, -200.0)  # bleed moments don't count toward a stretch's speech level
     pc = np.array([(np.percentile(L[max(0, c - win // 2):c + win // 2], 10),
@@ -271,7 +276,7 @@ def gain_curve(a, skipped=()):
     words = in_stretch & (a.L > lvl - args.gate) & (a.L > a.lo - args.gate) & a.own
     words &= a.L > gaps + args.word_floor  # debleed residue sits near the gap level: keep it out
     gate = moving_max(words.astype(float), 11)  # open 50 ms before / hold 50 ms after a word
-    if args.other:
+    if a.mine is not None:
         gate *= ~moving_max((~a.mine & a.act).astype(float), 5).astype(bool)  # never hold into the other person's talking
     gate = moving_avg(gate, 5)                   # 50 ms ramps, no clicks
     gain = gain * gate * in_stretch
@@ -299,9 +304,16 @@ def unclipped_gain(a, gain, peak_db):
     gain = np.where(gain < 0.05, 0.0, gain)
     if a.info.subtype.startswith(("FLOAT", "DOUBLE")):
         return gain
+    # Render interpolates between hop centers. At each boundary the gain
+    # is the mean of its neighbors, even where one hop has zero gain.
+    edge = (gain[:-1] + gain[1:]) * 0.5
+    bound = gain.copy()
+    bound[:-1] = np.maximum(bound[:-1], edge)
+    bound[1:] = np.maximum(bound[1:], edge)
+    scale = np.ones_like(gain)
+    np.divide(-0.1 - peak_db, bound, out=scale, where=bound > 0)
     for s, e in runs(gain > 0):
-        room = -0.1 - peak_db[s:e]
-        gain[s:e] *= np.clip(np.min(room / gain[s:e]), 0.0, 1.0)
+        gain[s:e] *= np.clip(scale[max(0, s - 1):e + 1].min(), 0.0, 1.0)
     gain[gain < 0.05] = 0.0
     return gain
 

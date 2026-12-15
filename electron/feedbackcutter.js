@@ -65,8 +65,8 @@ function engineDigest(root) {
 
 // From source only: the built engine holds its own copy of the code, so after an edit it runs the old
 // version until it is rebuilt. Installed apps have no sources here, and their engine is built with them.
-function builtEngineOutdated(root = path.join(__dirname, '..')) {
-  const dir = engineDir(root);
+function builtEngineOutdated(root = path.join(__dirname, '..'), platform = process.platform) {
+  const dir = engineDir(root, platform);
   const stamp = dir && path.join(dir, 'SOURCES');
   if (!stamp || !fs.existsSync(stamp)) return false;
   return fs.readFileSync(stamp, 'utf8').trim() !== engineDigest(root);
