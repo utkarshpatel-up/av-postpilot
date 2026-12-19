@@ -565,7 +565,12 @@
     <!-- ================================================= HandBrake Converter -->
     <section class="page" id="page-handbrake">
       <h1>HandBrake Converter</h1>
-      <p class="lead">Convert a whole satsang folder to H.265 with HandBrakeCLI and a preset exported from HandBrake, optionally with a colour LUT. The output folder mirrors the input; other files are copied as they are. Resolve is not needed.</p>
+      <div class="row hb-modes" role="group" aria-label="HandBrake mode">
+        <button class="btn primary" id="hb-mode-folder" aria-pressed="true">Folder Convert</button>
+        <button class="btn" id="hb-mode-encoder" aria-pressed="false">HandBrake Encoder</button>
+      </div>
+      <div id="hb-folder-panel">
+        <p class="lead">Convert a whole satsang folder and mirror its structure in the output folder.</p>
 
       <div class="card">
         <div class="card-label">Folders</div>
@@ -575,7 +580,7 @@
         <div class="row"><label for="hb-report">Reports folder</label><input type="text" id="hb-report" class="grow"><button class="btn" data-hb-browse="reportDir">Browse…</button><button class="btn" id="hb-open-report">Open</button></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="hb-folder-options">
         <div class="card-label">What to do</div>
         <label class="check"><input type="radio" name="hb-mode" value="all"> Convert everything: satsangs and Clips for Insert</label>
         <label class="check"><input type="radio" name="hb-mode" value="clips"> Clips for Insert only (Cam-01, Cam-02 …), then put the H264 recordings into their satsang folders</label>
@@ -621,6 +626,40 @@
           <label class="check inline"><input type="checkbox" id="hb-show-skipped"> Show skipped</label>
         </div>
         <div id="hb-items"><div class="empty">Click "Preview" to see what will be converted, copied and skipped.</div></div>
+      </div>
+      </div>
+
+      <div id="hb-encoder-panel" class="hidden">
+        <div class="title-row">
+          <h2>HandBrake Encoder</h2>
+          <div class="row">
+            <span class="muted small" id="hbe-presets-info"></span>
+            <button class="btn" id="hbe-load-presets">Load presets</button>
+            <button class="btn" id="hbe-add-files">+ Add Files</button>
+            <button class="btn" id="hbe-add-folder">+ Add Folder</button>
+            <button class="btn primary" id="hbe-add-group">+ New Group</button>
+          </div>
+        </div>
+        <p class="lead">Queue videos with exported HandBrake presets. Drop files or folders onto a group, or drop them anywhere in the queue to start a new group.</p>
+        <div id="hbe-groups"></div>
+        <div class="card">
+          <div class="row">
+            <label for="hbe-after">When the queue finishes</label>
+            <select id="hbe-after">
+              <option value="silent">Do nothing</option><option value="nothing">Just notify</option>
+              <option value="shutdown">Notify and shut down this PC</option>
+            </select>
+            <span class="countdown" data-for="handbrake">after
+              <input type="number" class="cd-min" min="0" max="1440"> min
+              <input type="number" class="cd-sec" min="0" max="59"> s</span>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="hbe-start">Start queue</button>
+            <button class="btn" id="hbe-stop">Stop after current</button>
+            <button class="btn" id="hbe-clear">Clear finished</button>
+            <button class="btn" id="hbe-open-report">Open reports</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1167,11 +1206,11 @@
       <div class="card">
         <div class="card-label">DaVinci Resolve</div>
         <div class="row">
-          <label for="s-resolve">Resolve.exe</label>
+          <label for="s-resolve">Resolve executable</label>
           <input type="text" id="s-resolve" class="grow">
           <button class="btn" id="s-resolve-browse">Browse…</button>
         </div>
-        <label class="check"><input type="checkbox" id="s-launch"> Open Resolve when PostPilot starts</label>
+        <label class="check"><input type="checkbox" id="s-launch"> Launch DaVinci Resolve when PostPilot starts</label>
         <label class="check"><input type="checkbox" id="s-hidden"> Start PostPilot hidden in the tray</label>
         <label class="check"><input type="checkbox" id="s-clipinfo"> Show the Clip Info window (details of the clip under Resolve's playhead, stays on top)</label>
         <div class="row"><label for="s-clipkey">Clip Info shortcut</label><input id="s-clipkey" readonly placeholder="Click, then press keys" style="width:180px"><button class="btn" id="s-clipkey-clear">Clear</button><span class="muted small">Works everywhere, also inside Resolve. Click the box and press a new combination.</span></div>

@@ -1,4 +1,4 @@
-/* global pilot, $, esc, toast, status, time, fmtSec */
+/* global pilot, $, esc, toast, status, time, fmtSec, resolveQueue */
 // Night queue page: steps from Scene Cuts, Stabilization, Renders and Encoder in one run.
 let nq = { steps: [], running: false, project: null };
 let nTimelines = [], nStabTimelines = [];
@@ -38,7 +38,7 @@ function nRenderPick() {
     box.innerHTML = jobs.length ? jobs.map((j) => `<label><input type="checkbox" value="${esc(j.id)}"> ${esc(j.name || j.id)} · ${esc(j.timeline)} <span class="muted small">${esc(j.file || '')}${j.status && j.status !== 'Ready' ? ` · ${esc(j.status)} (renders again)` : ''}</span></label>`).join('')
       : none(status.project ? 'No jobs in Resolve\'s render queue. Add them on the Deliver page ("Add to Render Queue"), then come back.' : 'Open the project in Resolve');
   } else {
-    const n = (typeof enc === 'undefined' ? [] : enc.groups).reduce((c, g) => c + g.items.filter((i) => i.state === 'waiting').length, 0);
+    const n = resolveQueue.summary().groups.reduce((c, g) => c + g.items.filter((i) => i.state === 'waiting').length, 0);
     box.innerHTML = none(`${n} file(s) waiting on the Encoder page. This step encodes whatever is waiting there when it starts.`);
   }
   nPickInfo();

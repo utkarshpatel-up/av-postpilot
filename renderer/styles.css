@@ -283,14 +283,14 @@ button.chip:hover { color: var(--text); border-color: var(--accent); }
 
 /* ---------------- encoder */
 .enc-group { padding: 14px 16px; }
-.enc-group { cursor: default; }
+.enc-group { cursor: default; --enc-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 2fr) minmax(0, .7fr) 205px; }
 .enc-group.selected { border-color: rgba(139, 108, 255, 0.35); box-shadow: inset 3px 0 0 var(--accent); }
 .enc-group.drop { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139, 108, 255, .35) inset; }
-#page-encoder.drop-new #enc-groups::after {
+#page-encoder.drop-new #enc-groups::after, #page-handbrake.drop-new #hbe-groups::after {
   content: "Drop here to start a new group"; display: block; margin-top: 10px; padding: 22px;
   border: 2px dashed var(--accent); border-radius: 12px; text-align: center; color: var(--accent-2);
 }
-.enc-head { display: grid; grid-template-columns: 1.1fr 1.3fr 2fr .7fr auto; gap: 8px; align-items: center; }
+.enc-head { display: grid; grid-template-columns: var(--enc-columns); gap: 8px; align-items: center; }
 .enc-copy { display: flex; align-items: center; gap: 16px; margin: 12px 0; flex-wrap: wrap; }
 .enc-copy label { display: flex; align-items: center; gap: 8px; }
 .notify-destination { display: inline-flex; flex-direction: column; gap: 6px; align-items: flex-start; }
@@ -301,8 +301,8 @@ button.chip:hover { color: var(--text); border-color: var(--accent); }
 .destination-events .check { display: flex; margin: 6px 0; }
 .enc-copy .enc-path { flex: 1; min-width: 240px; }
 .enc-head input, .enc-head select { width: 100%; min-width: 0; }
-.enc-head .btns { display: flex; gap: 6px; }
-.enc-sub { display: grid; grid-template-columns: 1.1fr 1.3fr 2fr .7fr auto; gap: 8px; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .6px; }
+.enc-head .btns { display: flex; gap: 6px; justify-content: flex-end; }
+.enc-sub { display: grid; grid-template-columns: var(--enc-columns); gap: 8px; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .6px; }
 .enc-path { display: flex; gap: 6px; min-width: 0; }
 .enc-path input { flex: 1; }
 table.enc { width: 100%; border-collapse: collapse; margin-top: 10px; table-layout: fixed; }
@@ -361,6 +361,7 @@ details.more summary:hover { color: var(--text); }
 /* Stabilization: the forced tracker version under a clip done with Resolve's stabilizer */
 .st-alt { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--warn); background: rgba(255, 181, 71, .06); border-radius: 6px; }
 /* HandBrake Converter files */
+.hb-modes { margin: 12px 0 18px; }
 .hb-item { display: grid; grid-template-columns: 80px 1fr 150px; gap: 12px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .hb-item:last-child { border-bottom: 0; }
 .hb-item .m { min-width: 0; word-break: break-all; user-select: text; }

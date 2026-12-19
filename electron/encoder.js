@@ -11,13 +11,13 @@ const { fmt, copyVerified } = require('./renders');
 const VIDEO = /\.(mov|mp4|mxf|m4v|avi|mkv|mts|m2ts|braw|r3d|crm|wmv|mpg|mpeg|webm|mpeg4)$/i;
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-function listVideos(dir) {
+function listVideos(dir, supported = VIDEO) {
   const out = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p); else if (VIDEO.test(e.name)) out.push(p);
+      if (e.isDirectory()) walk(p); else if (supported.test(e.name)) out.push(p);
     }
   };
   walk(dir);
@@ -56,10 +56,9 @@ function timecode(frame, fps) {
 }
 const rangeText = (r) => `${timecode(r.inFrame, r.fps)} – ${timecode(r.outFrame, r.fps)}`;
 
-class Encoder {
-  constructor({ bridge, notifier, log, onChange, onQueueDone, getSettings, loadState, saveState, pollMs = 2000, confirmStart = async () => true }) {
-    Object.assign(this, { bridge, notifier, log, onChange, onQueueDone, getSettings, saveState, pollMs });
-    this.confirmStart = confirmStart;
+class EncoderQueue {
+  constructor({ onChange, loadState, saveState, supported = VIDEO }) {
+    Object.assign(this, { onChange, saveState, supported });
     const saved = loadState() || {};
     this.groups = (saved.groups || []).map((g) => ({
       ...g,
@@ -68,8 +67,6 @@ class Encoder {
     }));
     this.running = false;
     this.stopping = false;
-    this.currentJob = null;
-    this.ids = new Set();             // Resolve job ids made by the encoder
   }
 
   summary() { return { groups: this.groups, running: this.running, stopping: this.stopping }; }
@@ -78,7 +75,7 @@ class Encoder {
   group(id) { const g = this.groups.find((x) => x.id === id); if (!g) throw new Error('group not found'); return g; }
 
   addGroup(fields = {}) {
-    const g = { id: uid(), name: fields.name || `Group ${this.groups.length + 1}`, preset: fields.preset || '', dir: fields.dir || '', suffix: fields.suffix || '', copyEnabled: Boolean(fields.copyEnabled), copyDir: fields.copyDir || '', items: [] };
+    const g = { id: uid(), name: fields.name || `Group ${this.groups.length + 1}`, preset: fields.preset || '', dir: fields.dir || '', suffix: fields.suffix || '', copyEnabled: Boolean(fields.copyEnabled), copyDir: fields.copyDir || '', ...(fields.lut === undefined ? {} : { lut: fields.lut }), items: [] };
     this.groups.push(g);
     this.changed();
     return g;
@@ -86,7 +83,7 @@ class Encoder {
 
   updateGroup(id, fields) {
     const g = this.group(id);
-    for (const k of ['name', 'preset', 'dir', 'suffix', 'copyEnabled', 'copyDir']) if (k in fields) g[k] = fields[k];
+    for (const k of ['name', 'preset', 'dir', 'suffix', 'copyEnabled', 'copyDir', 'lut']) if (k in fields) g[k] = fields[k];
     if (fields.copyEnabled === false) g.copyDir = '';
     this.changed();
   }
@@ -104,9 +101,9 @@ class Encoder {
     let added = 0, skipped = 0;
     for (const p of paths) {
       let files = [];
-      try { files = fs.statSync(p).isDirectory() ? listVideos(p) : [p]; } catch { skipped++; continue; }
+      try { files = fs.statSync(p).isDirectory() ? listVideos(p, this.supported) : [p]; } catch { skipped++; continue; }
       for (const f of files) {
-        if (!VIDEO.test(f)) { skipped++; continue; }
+        if (!this.supported.test(f)) { skipped++; continue; }
         g.items.push({ id: uid(), file: f, preset: '', dir: '', state: 'waiting', pct: 0 });
         added++;
       }
@@ -148,6 +145,15 @@ class Encoder {
     if (!this.running) return;
     this.stopping = true;
     this.onChange();
+  }
+}
+
+class Encoder extends EncoderQueue {
+  constructor({ bridge, notifier, log, onQueueDone, getSettings, pollMs = 2000, confirmStart = async () => true, ...queue }) {
+    super(queue);
+    Object.assign(this, { bridge, notifier, log, onQueueDone, getSettings, pollMs, confirmStart });
+    this.currentJob = null;
+    this.ids = new Set();             // Resolve job ids made by the encoder
   }
 
   async start(onStarted = () => {}) {
@@ -275,4 +281,4 @@ class Encoder {
   }
 }
 
-module.exports = { Encoder, listVideos, outputName, checkRange, timecode, VIDEO };
+module.exports = { Encoder, EncoderQueue, listVideos, outputName, checkRange, timecode, VIDEO };

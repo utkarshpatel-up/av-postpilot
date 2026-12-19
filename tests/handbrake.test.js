@@ -6,6 +6,8 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { HandBrake, presetName, planConvert, planH264, plannedLister, lcsLen, bundledCli } = require('../electron/handbrake');
 
+const { HandBrakeEncoder } = require('../electron/handbrake-encoder');
+
 function tree(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-'));
   for (const [rel, body] of Object.entries(files)) {
@@ -134,6 +136,38 @@ test('a run converts with the preset, copies, files H264 and writes a report', a
   assert.match(path.basename(hb.reportFile), /^log_convert_satsang_0_\d{8}_\d{6}\.txt$/);
   assert.strictEqual(notes[0][0], 'handbrakeDone');
   assert.deepStrictEqual(done, [['shutdown', 'HandBrake conversion']]);
+});
+
+test('HandBrake Encoder applies per-file overrides and trims while keeping existing outputs', async (t) => {
+  const root = tree({ ...INPUT, 'cli/HandBrakeCLI': '', 'Footage/clip.mov': 'a', 'Footage/next.mkv': 'b',
+    'Presets/Override.json': JSON.stringify({ PresetList: [{ PresetName: 'Override' }] }),
+    'Out/clip_review.mp4': 'existing', 'Copies/.keep': '', 'Footage/notes.txt': 'text' });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fromRoot = (file) => path.join(root, file);
+  const calls = [];
+  const cfg = {
+    outputDir: fromRoot('Out'), presetFile: fromRoot('Preset/p.json'),
+    cliPath: fromRoot('cli/HandBrakeCLI'), convertSatsangs: false, afterQueue: 'nothing',
+  };
+  const getSettings = () => cfg;
+  let saved;
+  const engine = new HandBrake({ getSettings, spawn: fakeSpawn(calls) });
+  const queue = new HandBrakeEncoder({ engine, getSettings, loadState: () => saved, saveState: (s) => { saved = structuredClone(s); },
+    onChange: () => {}, log: () => {}, defaultReportDir: fromRoot('Reports') });
+  const group = queue.addGroup({ suffix: '_review', copyEnabled: true, copyDir: fromRoot('Copies') });
+  assert.strictEqual(queue.addPaths(group.id, [fromRoot('Footage')]).added, 2);
+  const [first, next] = group.items;
+  queue.updateItem(group.id, next.id, { preset: fromRoot('Presets/Override.json'), dir: fromRoot('Separate'),
+    range: { inFrame: 60, outFrame: 149, fps: 30 } });
+  const result = await queue.start();
+  assert.deepStrictEqual(result, { ok: true, done: 2, failed: 0, copyFailed: 0 });
+  assert.strictEqual(fs.readFileSync(fromRoot('Out/clip_review.mp4'), 'utf8'), 'existing');
+  assert.strictEqual(first.output, fromRoot('Out/clip_review (2).mp4'));
+  assert.strictEqual(next.output, fromRoot('Separate/next_review.mp4'));
+  assert.strictEqual(next.copiedTo, fromRoot('Copies/next_review.mp4'));
+  assert.deepStrictEqual(calls[1].slice(-8), ['--preset-import-file', fromRoot('Presets/Override.json'), '--preset', 'Override',
+    '--start-at', 'pts:180000', '--stop-at', 'pts:270000']);
+  assert.strictEqual(saved.groups[0].items[1].state, 'done');
 });
 
 test('a failed conversion removes the half-written file and the run carries on', async () => {

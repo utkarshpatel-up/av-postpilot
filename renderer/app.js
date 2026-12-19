@@ -64,7 +64,7 @@ function go(page) {
   if (page === 'notify') renderNotify();
   if (page === 'librarybackup') { renderLibraryForm(); refreshLibraryStatus(); }
   if (page === 'renders') renderRendersForm();
-  if (page === 'encoder' && !presets.length && status.connected) loadPresets(true);
+  if (page === 'encoder' && !resolveQueue.hasPresets() && status.connected) resolveQueue.loadPresets(true);
   if (page === 'scene' && status.connected && status.project) loadSceneTimelines();
   if (page === 'night' && typeof nLoadLists === 'function') nLoadLists();
   if (page === 'handbrake' && typeof hbRenderForm === 'function') hbRenderForm();
@@ -761,7 +761,7 @@ function renderRendersForm() {
   $('st-after').value = settings.stab.afterQueue; $('st-remove-markers').checked = Boolean(settings.stab.removeMarkers);
   $('enc-after').value = settings.encoder.afterQueue;
   $('n-after').value = settings.night.afterQueue;
-  $('hb-after').value = settings.handbrake.afterQueue;
+  $('hb-after').value = $('hbe-after').value = settings.handbrake.afterQueue;
   renderCountdowns();
   renderShutdown();
   const hd = r.hd;
@@ -824,7 +824,7 @@ function renderCountdowns() {
     const secs = settings[group].shutdownSeconds;
     el.querySelector('.cd-min').value = Math.floor(secs / 60);
     el.querySelector('.cd-sec').value = secs % 60;
-    const select = { scene: $('s-after'), renders: $('rn-after'), encoder: $('enc-after'), stab: $('st-after'), night: $('n-after'), handbrake: $('hb-after') }[group];   // manual: always shown
+    const select = { scene: $('s-after'), renders: $('rn-after'), encoder: $('enc-after'), stab: $('st-after'), night: $('n-after'), handbrake: el.closest('#hb-encoder-panel') ? $('hbe-after') : $('hb-after') }[group];   // manual: always shown
     el.classList.toggle('hidden', Boolean(select) && select.value !== 'shutdown');
   });
 }
@@ -874,8 +874,8 @@ function renderShutdown() {
     ['renders', status.rendering, `rendering${settings.renders.hd.enabled ? ' (+ HD review)' : ''}`],
     ['scene', scene.running, 'scene cuts'],
     ['stab', typeof st !== 'undefined' && st.running, 'stabilization'],
-    ['encoder', enc.running, 'encoding'],
-    ['handbrake', typeof hb !== 'undefined' && hb.running, 'HandBrake conversion'],
+    ['encoder', resolveQueue.summary().running, 'encoding'],
+    ['handbrake', (typeof hb !== 'undefined' && hb.running) || hbeQueue.summary().running, 'HandBrake conversion'],
   ].filter(([, on]) => on);
   const choice = { silent: 'do nothing', nothing: 'just notify', shutdown: 'shut down' };
   const plan = running.filter(([g]) => settings[g]?.afterQueue === 'shutdown')
@@ -1161,33 +1161,6 @@ $('nt-events').addEventListener('change', (e) => {
 $('nt-test').addEventListener('click', (e) => testNotifications(e.currentTarget));
 
 // ------------------------------------------------------------------ encoder
-let enc = { groups: [], running: false, stopping: false };
-let presets = [];                      // from Resolve, loaded on demand
-let encStructure = '';
-
-const encCall = async (action, args) => {
-  const r = await pilot.encoder(action, args);
-  if (!r.ok) toast(r.error, true);
-  return r;
-};
-
-async function loadPresets(quiet) {
-  const r = await pilot.renderPresets();
-  if (!r.ok) { if (!quiet) toast(r.error, true); return; }
-  presets = r.presets;
-  $('enc-presets-info').textContent = `${presets.length} presets from Resolve`;
-  encStructure = '';                   // force a full redraw with the new list
-  renderEncoder();
-}
-
-function presetOptions(selected, inheritLabel) {
-  const list = presets.includes(selected) || !selected ? presets : [selected, ...presets];
-  const first = inheritLabel !== undefined
-    ? `<option value="">${esc(inheritLabel)}</option>`
-    : `<option value="">${presets.length ? 'Choose a preset…' : 'Click "Load presets"'}</option>`;
-  return first + list.map((p) => `<option value="${esc(p)}" ${p === selected ? 'selected' : ''}>${esc(p)}</option>`).join('');
-}
-
 function encStatus(it) {
   if (it.state === 'encoding') {
     return `<span class="bar"><i style="width:${Math.round(it.pct || 0)}%"></i></span>${Math.round(it.pct || 0)}%`;
@@ -1212,201 +1185,273 @@ function encRangeText(r) {
   return `${rangeTimecode(r.inFrame, r.fps)} – ${rangeTimecode(r.outFrame, r.fps)} (${s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s.toFixed(1)} s`})`;
 }
 
-function renderEncoder() {
-  const key = JSON.stringify(enc.groups.map((g) => [g.id, g.name, g.preset, g.dir, g.suffix, g.copyEnabled, g.copyDir,
-    g.items.map((i) => [i.id, i.preset, i.dir, i.state === 'encoding', i.range && [i.range.inFrame, i.range.outFrame]])]));
-  const box = $('enc-groups');
-  const typing = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches('input[type="text"]');
-  if (key !== encStructure && !typing) {
-    encStructure = key;
-    box.innerHTML = enc.groups.length ? enc.groups.map((g) => `
-      <div class="card enc-group" data-g="${g.id}">
-        <div class="enc-sub"><span>Group</span><span>Preset</span><span>Output folder</span><span>Add to name</span><span></span></div>
-        <div class="enc-head">
-          <input type="text" class="g-name" value="${esc(g.name)}">
-          <select class="g-preset">${presetOptions(g.preset)}</select>
-          <div class="enc-path"><input type="text" class="g-dir" value="${esc(g.dir)}" placeholder="Output folder"><button class="btn g-browse">…</button></div>
-          <input type="text" class="g-suffix" value="${esc(g.suffix)}" placeholder="_HD">
-          <div class="btns">
-            <button class="btn g-files">+ Files</button>
-            <button class="btn g-folder">+ Folder</button>
-            <button class="btn icon g-del" title="Remove group">✕</button>
+function mountEncoderQueue({ prefix, page, call, isHandBrake = false, isBlocked = () => false, isVisible = () => true }) {
+  const control = (id) => $(`${prefix}-${id}`);
+  const box = control('groups');
+  let enc = { groups: [], running: false, stopping: false };
+  let presets = [];
+  let encStructure = '';
+  if (isHandBrake) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('handbrake-presets'));
+      if (Array.isArray(saved)) presets = saved;
+    } catch { /* the queue still remembers presets assigned to groups and files */ }
+  }
+
+  const encCall = async (action, args) => {
+    const r = await call(action, args);
+    if (!r.ok) toast(r.error, true);
+    return r;
+  };
+
+  async function loadPresets(quiet) {
+    const r = isHandBrake ? await call('pick-presets') : await pilot.renderPresets();
+    if (!r.ok) { if (!quiet) toast(r.error, true); return; }
+    if (isHandBrake) {
+      presets = [...new Map([...presets, ...r.presets.map(({ file, name }) => [file, name])]).entries()];
+      try { localStorage.setItem('handbrake-presets', JSON.stringify(presets)); } catch { /* storage can be disabled */ }
+      if (r.errors.length) toast(r.errors.join(' · '), true);
+    } else presets = r.presets.map((name) => [name, name]);
+    encStructure = '';
+    renderEncoder();
+  }
+
+  function presetLabel(value) {
+    if (!value) return '';
+    return presets.find(([key]) => key === value)?.[1] || (isHandBrake ? value.split(/[\\/]/).pop() : value);
+  }
+
+  function presetOptions(selected, inheritLabel) {
+    const list = !selected || presets.some(([key]) => key === selected) ? presets : [[selected, presetLabel(selected)], ...presets];
+    const label = inheritLabel ?? (presets.length ? 'Choose a preset…' : 'Click "Load presets"');
+    return `<option value="">${esc(label)}</option>` + list.map(([value, name]) =>
+      `<option value="${esc(value)}" title="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(name)}</option>`).join('');
+  }
+
+  function renderEncoder() {
+    const count = presets.length;
+    control('presets-info').textContent = count ? `${count} ${isHandBrake ? 'HandBrake' : 'Resolve'} preset${count === 1 ? '' : 's'}` : '';
+    const key = JSON.stringify(enc.groups.map((g) => [g.id, g.name, g.preset, g.dir, g.suffix, g.copyEnabled, g.copyDir, g.lut,
+      g.items.map((i) => [i.id, i.preset, i.dir, i.state === 'encoding', i.range && [i.range.inFrame, i.range.outFrame]])]));
+    const typing = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches('input[type="text"]');
+    if (key !== encStructure && !typing) {
+      encStructure = key;
+      box.innerHTML = enc.groups.length ? enc.groups.map((g) => `
+        <div class="card enc-group" data-g="${g.id}">
+          <div class="enc-sub"><span>Group</span><span>Preset</span><span>Output folder</span><span>Add to name</span><span></span></div>
+          <div class="enc-head">
+            <input type="text" class="g-name" value="${esc(g.name)}">
+            <select class="g-preset">${presetOptions(g.preset)}</select>
+            <div class="enc-path"><input type="text" class="g-dir" value="${esc(g.dir)}" placeholder="Output folder"><button class="btn g-browse">…</button></div>
+            <input type="text" class="g-suffix" value="${esc(g.suffix)}" placeholder="_HD">
+            <div class="btns">
+              <button class="btn g-files">+ Files</button>
+              <button class="btn g-folder">+ Folder</button>
+              <button class="btn icon g-del" title="Remove group">✕</button>
+            </div>
           </div>
-        </div>
-        <div class="enc-copy"><label><input type="checkbox" class="g-copy-enabled" ${g.copyEnabled ? 'checked' : ''}> Copy finished files</label><div class="enc-path ${g.copyEnabled ? '' : 'hidden'}"><input type="text" class="g-copy-dir" value="${esc(g.copyDir || '')}" placeholder="Copy destination folder" ${g.copyEnabled ? '' : 'disabled'}><button class="btn g-copy-browse" ${g.copyEnabled ? '' : 'disabled'}>Browse…</button></div></div>
-        ${g.items.length ? `<table class="enc">
-          <colgroup><col style="width:33%"><col style="width:21%"><col style="width:22%"><col style="width:13%"><col style="width:11%"></colgroup>
-          <thead><tr><th>File</th><th>Preset</th><th>Output folder</th><th>Status</th><th></th></tr></thead>
-          <tbody>${g.items.map((it) => `
-            <tr data-i="${it.id}">
-              <td class="fname" title="${esc(it.file)}">${esc(it.file.split(/[\\/]/).pop())}<small class="i-info">${esc(it.output ? `→ ${it.output}` : it.info || it.file)}</small>${it.range ? `<span class="i-range" title="Only this part is exported (In and Out frames included)">✂ ${esc(encRangeText(it.range))}</span>` : ''}</td>
-              <td><select class="i-preset" ${it.state === 'encoding' ? 'disabled' : ''}>${presetOptions(it.preset, g.preset ? `Group: ${g.preset}` : 'Group preset')}</select></td>
-              <td><div class="out">${it.dir ? `<span title="${esc(it.dir)}">${esc(it.dir)}</span><button class="btn icon i-dir-reset" title="Use the group folder">↺</button>` : `<span class="inherit">Group folder</span>`}
-                <button class="btn icon i-dir" title="Own output folder">…</button></div></td>
-              <td class="state-cell">${encStatus(it)}</td>
-              <td>${it.state === 'encoding' ? '' : `<button class="btn icon i-range-btn${it.range ? ' on' : ''}" title="${it.range ? 'Change the part to export' : 'Export only part of this file'}">✂</button>${it.state !== 'waiting' ? '<button class="btn icon i-requeue" title="Encode again">↻</button>' : ''}<button class="btn icon i-del" title="Remove">✕</button>`}</td>
-            </tr>`).join('')}</tbody></table>`
-          : '<div class="enc-empty">Drop video files or folders here, or use + Files / + Folder</div>'}
-      </div>`).join('')
-      : '<div class="card enc-empty">No groups yet. Click <b>+ New group</b>, choose a preset and output folder, then add files.</div>';
-  } else {
-    // Only progress/status changed: update those cells, leave inputs alone.
-    for (const g of enc.groups) for (const it of g.items) {
-      const row = box.querySelector(`tr[data-i="${it.id}"]`);
-      if (!row) continue;
-      row.querySelector('.state-cell').innerHTML = encStatus(it);
-      row.querySelector('.i-info').textContent = it.output ? `→ ${it.output}` : it.info || it.file;
+          <div class="enc-copy"><label><input type="checkbox" class="g-copy-enabled" ${g.copyEnabled ? 'checked' : ''}> Copy finished files</label><div class="enc-path ${g.copyEnabled ? '' : 'hidden'}"><input type="text" class="g-copy-dir" value="${esc(g.copyDir || '')}" placeholder="Copy destination folder" ${g.copyEnabled ? '' : 'disabled'}><button class="btn g-copy-browse" ${g.copyEnabled ? '' : 'disabled'}>Browse…</button></div></div>
+          ${isHandBrake ? `<div class="enc-copy"><label for="lut-${g.id}">LUT (optional)</label><div class="enc-path"><input type="text" id="lut-${g.id}" class="g-lut" value="${esc(g.lut || '')}" placeholder="Choose a .cube file"><button class="btn g-lut-browse">Browse…</button>${g.lut ? '<button class="btn g-lut-clear">Clear</button>' : ''}</div></div>` : ''}
+          ${g.items.length ? `<table class="enc">
+            <colgroup><col style="width:33%"><col style="width:21%"><col style="width:22%"><col style="width:13%"><col style="width:11%"></colgroup>
+            <thead><tr><th>File</th><th>Preset</th><th>Output folder</th><th>Status</th><th></th></tr></thead>
+            <tbody>${g.items.map((it) => `
+              <tr data-i="${it.id}">
+                <td class="fname" title="${esc(it.file)}">${esc(it.file.split(/[\\/]/).pop())}<small class="i-info">${esc(it.output ? `→ ${it.output}` : it.info || it.file)}</small>${it.range ? `<span class="i-range" title="Only this part is exported (In and Out frames included)">✂ ${esc(encRangeText(it.range))}</span>` : ''}</td>
+                <td><select class="i-preset" ${it.state === 'encoding' ? 'disabled' : ''}>${presetOptions(it.preset, g.preset ? `Group: ${presetLabel(g.preset)}` : 'Group preset')}</select></td>
+                <td><div class="out">${it.dir ? `<span title="${esc(it.dir)}">${esc(it.dir)}</span><button class="btn icon i-dir-reset" title="Use the group folder">↺</button>` : `<span class="inherit">Group folder</span>`}
+                  <button class="btn icon i-dir" title="Own output folder">…</button></div></td>
+                <td class="state-cell">${encStatus(it)}</td>
+                <td>${it.state === 'encoding' ? '' : `<button class="btn icon i-range-btn${it.range ? ' on' : ''}" title="${it.range ? 'Change the part to export' : 'Export only part of this file'}">✂</button>${it.state !== 'waiting' ? '<button class="btn icon i-requeue" title="Encode again">↻</button>' : ''}<button class="btn icon i-del" title="Remove">✕</button>`}</td>
+              </tr>`).join('')}</tbody></table>`
+            : '<div class="enc-empty">Drop video files or folders here, or use + Files / + Folder</div>'}
+        </div>`).join('')
+        : '<div class="card enc-empty">No groups yet. Click <b>+ New group</b>, choose a preset and output folder, then add files.</div>';
+    } else {
+      // Only progress/status changed: update those cells, leave inputs alone.
+      for (const g of enc.groups) for (const it of g.items) {
+        const row = box.querySelector(`tr[data-i="${it.id}"]`);
+        if (!row) continue;
+        row.querySelector('.state-cell').innerHTML = encStatus(it);
+        row.querySelector('.i-info').textContent = it.output ? `→ ${it.output}` : it.info || it.file;
+      }
     }
-  }
-  markSelected();
-  const waiting = enc.groups.reduce((n, g) => n + g.items.filter((i) => i.state === 'waiting').length, 0);
-  $('enc-start').disabled = enc.running || !waiting;
-  $('enc-start').textContent = enc.running ? 'Encoding…' : `Start queue${waiting ? ` (${waiting})` : ''}`;
-  $('enc-stop').disabled = !enc.running || enc.stopping;
-  $('enc-stop').textContent = enc.stopping ? 'Stopping after current…' : 'Stop after current';
-  const badge = $('nav-enc-badge');
-  badge.classList.toggle('hidden', !enc.running);
-  badge.textContent = enc.running ? 'running' : '';
-}
-
-const groupOf = (el) => el.closest('.enc-group')?.dataset.g;
-const itemOf = (el) => el.closest('tr[data-i]')?.dataset.i;
-
-$('enc-groups').addEventListener('change', (e) => {
-  const g = groupOf(e.target);
-  if (!g) return;
-  const t = e.target;
-  if (t.classList.contains('g-name')) encCall('updateGroup', { id: g, fields: { name: t.value.trim() || 'Group' } });
-  if (t.classList.contains('g-preset')) encCall('updateGroup', { id: g, fields: { preset: t.value } });
-  if (t.classList.contains('g-dir')) encCall('updateGroup', { id: g, fields: { dir: t.value.trim() } });
-  if (t.classList.contains('g-suffix')) encCall('updateGroup', { id: g, fields: { suffix: t.value } });
-  if (t.classList.contains('g-copy-enabled')) {
-    const row = t.closest('.enc-copy').querySelector('.enc-path');
-    row.classList.toggle('hidden', !t.checked);
-    row.querySelector('.g-copy-dir').disabled = !t.checked;
-    row.querySelector('.g-copy-browse').disabled = !t.checked;
-    if (!t.checked) row.querySelector('.g-copy-dir').value = '';
-    encCall('updateGroup', { id: g, fields: { copyEnabled: t.checked } });
-  }
-  if (t.classList.contains('g-copy-dir')) encCall('updateGroup', { id: g, fields: { copyDir: t.value.trim() } });
-  if (t.classList.contains('i-preset')) encCall('updateItem', { group: g, id: itemOf(t), fields: { preset: t.value } });
-});
-
-$('enc-groups').addEventListener('click', async (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  const g = groupOf(b);
-  const grp = enc.groups.find((x) => x.id === g);
-  if (b.classList.contains('g-browse')) {
-    const p = await pilot.pickFolder(grp?.dir);
-    if (p) encCall('updateGroup', { id: g, fields: { dir: p } });
-  } else if (b.classList.contains('g-copy-browse')) {
-    const p = await pilot.pickFolder(grp?.copyDir);
-    if (p) encCall('updateGroup', { id: g, fields: { copyDir: p } });
-  } else if (b.classList.contains('g-files')) {
-    const files = await pilot.pickFiles();
-    if (files.length) encCall('addPaths', { id: g, paths: files });
-  } else if (b.classList.contains('g-folder')) {
-    const dir = await pilot.pickFolder();
-    if (dir) {
-      const r = await encCall('addPaths', { id: g, paths: [dir] });
-      if (r.ok) toast(`${r.result.added} video file(s) added`);
-    }
-  } else if (b.classList.contains('g-del')) {
-    if (!grp.items.length || confirm(`Remove group "${grp.name}" and its ${grp.items.length} file(s) from the queue?\n(The files themselves are not touched.)`)) encCall('removeGroup', { id: g });
-  } else if (b.classList.contains('i-dir')) {
-    const p = await pilot.pickFolder(grp?.dir);
-    if (p) encCall('updateItem', { group: g, id: itemOf(b), fields: { dir: p } });
-  } else if (b.classList.contains('i-dir-reset')) {
-    encCall('updateItem', { group: g, id: itemOf(b), fields: { dir: '' } });
-  } else if (b.classList.contains('i-range-btn')) {
-    const it = grp?.items.find((i) => i.id === itemOf(b));
-    if (it) openRange(g, it);
-  } else if (b.classList.contains('i-requeue')) {
-    encCall('updateItem', { group: g, id: itemOf(b), fields: { requeue: true } });
-  } else if (b.classList.contains('i-del')) {
-    encCall('removeItem', { group: g, id: itemOf(b) });
-  }
-});
-
-// ---- selected group: the target of + Add Files / + Add Folder
-let selectedGroup = null;
-function currentGroupId() {
-  if (enc.groups.some((g) => g.id === selectedGroup)) return selectedGroup;
-  return enc.groups.length ? enc.groups[enc.groups.length - 1].id : null;
-}
-function markSelected() {
-  const id = currentGroupId();
-  document.querySelectorAll('.enc-group').forEach((c) => c.classList.toggle('selected', c.dataset.g === id));
-}
-$('enc-groups').addEventListener('mousedown', (e) => {
-  const card = e.target.closest('.enc-group');
-  if (card) { selectedGroup = card.dataset.g; markSelected(); }
-});
-
-// New group: same preset/folder as the selected one, so only what differs needs changing.
-async function newGroup() {
-  const from = enc.groups.find((g) => g.id === currentGroupId());
-  const r = await encCall('addGroup', { preset: from?.preset || '', dir: from?.dir || '' });
-  if (r.ok) { selectedGroup = r.result.id; markSelected(); }
-  return r.ok ? r.result.id : null;
-}
-async function addToGroup(groupId, paths) {
-  const id = groupId || currentGroupId() || await newGroup();
-  if (!id || !paths.length) return;
-  const r = await encCall('addPaths', { id, paths });
-  if (r.ok) {
-    selectedGroup = id;
     markSelected();
-    toast(`${r.result.added} video file(s) added${r.result.skipped ? `, ${r.result.skipped} skipped (not video)` : ''}`);
+    const waiting = enc.groups.reduce((n, g) => n + g.items.filter((i) => i.state === 'waiting').length, 0);
+    control('start').disabled = enc.running || isBlocked() || !waiting;
+    control('start').textContent = enc.running ? 'Encoding…' : `Start queue${waiting ? ` (${waiting})` : ''}`;
+    control('stop').disabled = !enc.running || enc.stopping;
+    control('stop').textContent = enc.stopping ? 'Stopping after current…' : 'Stop after current';
+    if (!isHandBrake) {
+      const badge = $('nav-enc-badge');
+      badge.classList.toggle('hidden', !enc.running);
+      badge.textContent = enc.running ? 'running' : '';
+    }
   }
+
+  const groupOf = (el) => el.closest('.enc-group')?.dataset.g;
+  const itemOf = (el) => el.closest('tr[data-i]')?.dataset.i;
+
+  control('groups').addEventListener('change', (e) => {
+    const g = groupOf(e.target);
+    if (!g) return;
+    const t = e.target;
+    if (t.classList.contains('g-name')) encCall('updateGroup', { id: g, fields: { name: t.value.trim() || 'Group' } });
+    if (t.classList.contains('g-preset')) encCall('updateGroup', { id: g, fields: { preset: t.value } });
+    if (t.classList.contains('g-dir')) encCall('updateGroup', { id: g, fields: { dir: t.value.trim() } });
+    if (t.classList.contains('g-lut')) encCall('updateGroup', { id: g, fields: { lut: t.value.trim() } });
+    if (t.classList.contains('g-suffix')) encCall('updateGroup', { id: g, fields: { suffix: t.value } });
+    if (t.classList.contains('g-copy-enabled')) {
+      const row = t.closest('.enc-copy').querySelector('.enc-path');
+      row.classList.toggle('hidden', !t.checked);
+      row.querySelector('.g-copy-dir').disabled = !t.checked;
+      row.querySelector('.g-copy-browse').disabled = !t.checked;
+      if (!t.checked) row.querySelector('.g-copy-dir').value = '';
+      encCall('updateGroup', { id: g, fields: { copyEnabled: t.checked } });
+    }
+    if (t.classList.contains('g-copy-dir')) encCall('updateGroup', { id: g, fields: { copyDir: t.value.trim() } });
+    if (t.classList.contains('i-preset')) encCall('updateItem', { group: g, id: itemOf(t), fields: { preset: t.value } });
+  });
+
+  control('groups').addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const g = groupOf(b);
+    const grp = enc.groups.find((x) => x.id === g);
+    if (b.classList.contains('g-browse')) {
+      const p = await pilot.pickFolder(grp?.dir);
+      if (p) encCall('updateGroup', { id: g, fields: { dir: p } });
+    } else if (b.classList.contains('g-lut-browse')) {
+      const r = await pilot.handbrake('pick-lut', { current: grp.lut });
+      if (!r.ok) toast(r.error, true);
+      else if (r.path) encCall('updateGroup', { id: g, fields: { lut: r.path } });
+    } else if (b.classList.contains('g-lut-clear')) {
+      encCall('updateGroup', { id: g, fields: { lut: '' } });
+    } else if (b.classList.contains('g-copy-browse')) {
+      const p = await pilot.pickFolder(grp?.copyDir);
+      if (p) encCall('updateGroup', { id: g, fields: { copyDir: p } });
+    } else if (b.classList.contains('g-files')) {
+      const files = await pilot.pickFiles();
+      if (files.length) encCall('addPaths', { id: g, paths: files });
+    } else if (b.classList.contains('g-folder')) {
+      const dir = await pilot.pickFolder();
+      if (dir) {
+        const r = await encCall('addPaths', { id: g, paths: [dir] });
+        if (r.ok) toast(`${r.result.added} video file(s) added`);
+      }
+    } else if (b.classList.contains('g-del')) {
+      if (!grp.items.length || confirm(`Remove group "${grp.name}" and its ${grp.items.length} file(s) from the queue?\n(The files themselves are not touched.)`)) encCall('removeGroup', { id: g });
+    } else if (b.classList.contains('i-dir')) {
+      const p = await pilot.pickFolder(grp?.dir);
+      if (p) encCall('updateItem', { group: g, id: itemOf(b), fields: { dir: p } });
+    } else if (b.classList.contains('i-dir-reset')) {
+      encCall('updateItem', { group: g, id: itemOf(b), fields: { dir: '' } });
+    } else if (b.classList.contains('i-range-btn')) {
+      const it = grp?.items.find((i) => i.id === itemOf(b));
+      if (it) openRange(g, it, encCall);
+    } else if (b.classList.contains('i-requeue')) {
+      encCall('updateItem', { group: g, id: itemOf(b), fields: { requeue: true } });
+    } else if (b.classList.contains('i-del')) {
+      encCall('removeItem', { group: g, id: itemOf(b) });
+    }
+  });
+
+  // ---- selected group: the target of + Add Files / + Add Folder
+  let selectedGroup = null;
+  function currentGroupId() {
+    if (enc.groups.some((g) => g.id === selectedGroup)) return selectedGroup;
+    return enc.groups.length ? enc.groups[enc.groups.length - 1].id : null;
+  }
+  function markSelected() {
+    const id = currentGroupId();
+    box.querySelectorAll('.enc-group').forEach((c) => c.classList.toggle('selected', c.dataset.g === id));
+  }
+  control('groups').addEventListener('mousedown', (e) => {
+    const card = e.target.closest('.enc-group');
+    if (card) { selectedGroup = card.dataset.g; markSelected(); }
+  });
+
+  // New group: same preset/folder as the selected one, so only what differs needs changing.
+  async function newGroup() {
+    const from = enc.groups.find((g) => g.id === currentGroupId());
+    const fields = from ? { preset: from.preset, dir: from.dir, ...(isHandBrake ? { lut: from.lut || '' } : {}) } : {};
+    const r = await encCall('addGroup', fields);
+    if (r.ok) { selectedGroup = r.result.id; markSelected(); }
+    return r.ok ? r.result.id : null;
+  }
+  async function addToGroup(groupId, paths) {
+    if (!paths.length) return;
+    const id = groupId || currentGroupId() || await newGroup();
+    if (!id) return;
+    const r = await encCall('addPaths', { id, paths });
+    if (r.ok) {
+      selectedGroup = id;
+      markSelected();
+      toast(`${r.result.added} video file(s) added${r.result.skipped ? `, ${r.result.skipped} skipped (not video)` : ''}`);
+    }
+  }
+
+  // ---- drag & drop: onto a group = add to it; anywhere else on the page = new group
+  const encPage = page;
+  encPage.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!isVisible() || !e.dataTransfer.types.includes('Files')) return;
+    const card = e.target.closest('.enc-group');
+    box.querySelectorAll('.enc-group.drop').forEach((c) => { if (c !== card) c.classList.remove('drop'); });
+    if (card) card.classList.add('drop');
+    encPage.classList.toggle('drop-new', !card);
+  });
+  encPage.addEventListener('dragleave', (e) => {
+    if (!encPage.contains(e.relatedTarget)) {
+      encPage.classList.remove('drop-new');
+      box.querySelectorAll('.enc-group.drop').forEach((c) => c.classList.remove('drop'));
+    }
+  });
+  encPage.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    encPage.classList.remove('drop-new');
+    if (!isVisible()) return;
+    box.querySelectorAll('.enc-group.drop').forEach((c) => c.classList.remove('drop'));
+    const paths = [...e.dataTransfer.files].map((f) => pilot.pathForFile(f)).filter(Boolean);
+    if (!paths.length) return;
+    const card = e.target.closest('.enc-group');
+    await addToGroup(card ? card.dataset.g : await newGroup(), paths);
+  });
+  control('add-group').addEventListener('click', newGroup);
+  control('add-files').addEventListener('click', async () => {
+    const files = await pilot.pickFiles();
+    if (files.length) await addToGroup(null, files);
+  });
+  control('add-folder').addEventListener('click', async () => {
+    const dir = await pilot.pickFolder();
+    if (dir) await addToGroup(null, [dir]);
+  });
+  control('load-presets').addEventListener('click', () => loadPresets(false));
+  control('start').addEventListener('click', async () => {
+    await encCall('start');
+  });
+  control('stop').addEventListener('click', () => encCall('stop'));
+  control('clear').addEventListener('click', () => encCall('clearFinished'));
+  control('after').addEventListener('change', (e) => save((s) => { s[isHandBrake ? 'handbrake' : 'encoder'].afterQueue = e.target.value; }));
+
+  return {
+    summary: () => enc,
+    render: renderEncoder,
+    update: (next) => { enc = next; renderEncoder(); },
+    loadPresets,
+    hasPresets: () => presets.length > 0,
+  };
 }
 
-// ---- drag & drop: onto a group = add to it; anywhere else on the page = new group
-const encPage = $('page-encoder');
-encPage.addEventListener('dragover', (e) => {
-  e.preventDefault();
-  const card = e.target.closest('.enc-group');
-  document.querySelectorAll('.enc-group.drop').forEach((c) => { if (c !== card) c.classList.remove('drop'); });
-  if (card) card.classList.add('drop');
-  encPage.classList.toggle('drop-new', !card);
+const resolveQueue = mountEncoderQueue({ prefix: 'enc', page: $('page-encoder'), call: pilot.encoder });
+const hbeQueue = mountEncoderQueue({
+  prefix: 'hbe', page: $('page-handbrake'), call: pilot.handbrakeEncoder, isHandBrake: true,
+  isBlocked: () => typeof hb !== 'undefined' && hb.running,
+  isVisible: () => !$('hb-encoder-panel').classList.contains('hidden'),
 });
-encPage.addEventListener('dragleave', (e) => {
-  if (!encPage.contains(e.relatedTarget)) {
-    encPage.classList.remove('drop-new');
-    document.querySelectorAll('.enc-group.drop').forEach((c) => c.classList.remove('drop'));
-  }
-});
-encPage.addEventListener('drop', async (e) => {
-  e.preventDefault();
-  encPage.classList.remove('drop-new');
-  document.querySelectorAll('.enc-group.drop').forEach((c) => c.classList.remove('drop'));
-  const paths = [...e.dataTransfer.files].map((f) => pilot.pathForFile(f)).filter(Boolean);
-  if (!paths.length) return;
-  const card = e.target.closest('.enc-group');
-  await addToGroup(card ? card.dataset.g : await newGroup(), paths);
-});
-// Dropping anywhere else in the window must not open the file in it.
+// A drop outside either queue must never open the file in the window.
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => e.preventDefault());
-
-$('enc-add-group').addEventListener('click', newGroup);
-$('enc-add-files').addEventListener('click', async () => {
-  const files = await pilot.pickFiles();
-  if (files.length) await addToGroup(null, files);
-});
-$('enc-add-folder').addEventListener('click', async () => {
-  const dir = await pilot.pickFolder();
-  if (dir) await addToGroup(null, [dir]);
-});
-$('enc-load-presets').addEventListener('click', () => loadPresets(false));
-$('enc-start').addEventListener('click', async () => {
-  const r = await pilot.encoder('start');
-  if (!r.ok) toast(r.error, true);
-});
-$('enc-stop').addEventListener('click', () => encCall('stop'));
-$('enc-clear').addEventListener('click', () => encCall('clearFinished'));
-$('enc-after').addEventListener('change', (e) => save((s) => { s.encoder.afterQueue = e.target.value; }));
 
 // ------------------------------------------------------------------ start
 const LIBRARY_FIELDS = ['mode', 'root', 'staleHours', 'pgBin', 'host', 'port', 'user', 'copyRoot', 'times', 'keepDays', 'keepMin'];
@@ -1605,9 +1650,10 @@ pilot.onUpdate(renderUpdate);
   renderRendersForm();
   renderShutdown();
   pilot.onScene((s) => { scene = s; renderScene(); });
-  enc = init.encoder;
-  renderEncoder();
-  pilot.onEncoder((e) => { enc = e; renderEncoder(); });
+  resolveQueue.update(init.encoder);
+  hbeQueue.update(init.handbrakeEncoder);
+  pilot.onEncoder(resolveQueue.update);
+  pilot.onHandbrakeEncoder((queue) => { hbeQueue.update(queue); hbRender(); renderShutdown(); });
   pilot.onRenders(renderCopies);
   pilot.onShutdown((s) => { shutdownAt = s.at; shutdownReason = s.reason || ''; renderShutdown(); });
   setInterval(renderShutdown, 500);
