@@ -1,4 +1,4 @@
-/* global pilot, $, esc, encCall, showToast */
+/* global pilot, $, esc, showToast */
 // Encoder range window: play and scrub a file, mark In and Out (both frames included, like Premiere),
 // and only that part is exported. The frame rate comes from the built-in HandBrakeCLI; files the
 // player can't show (ProRes, MXF…) get a small preview copy with the same frame timing.
@@ -112,8 +112,8 @@ async function load(url) {
   v.playbackRate = Number($('rg-rate').value);
 }
 
-async function openRange(groupId, item) {
-  Object.assign(R, { open: true, group: groupId, item, inF: null, outF: null, cur: 0, last: 0, triedCopy: false });
+async function openRange(groupId, item, queueCall) {
+  Object.assign(R, { open: true, group: groupId, item, queueCall, inF: null, outF: null, cur: 0, last: 0, triedCopy: false });
   $('rg-file').innerHTML = `<bdi dir="ltr">${esc(item.file)}</bdi>`;
   $('rg-meta').textContent = '';
   $('rg').classList.remove('hidden');
@@ -237,7 +237,7 @@ $('rg-save').onclick = async () => {
   const whole = R.inF === null && R.outF === null;
   const range = whole || !R.last ? null : { inFrame: inF(), outFrame: outF(), fps: R.fps };
   if (!R.last && (R.inF !== null || R.outF !== null)) return showToast('The file is not loaded yet', '', 'warn');
-  const r = await encCall('updateItem', { group: R.group, id: R.item.id, fields: { range } });
+  const r = await R.queueCall('updateItem', { group: R.group, id: R.item.id, fields: { range } });
   if (r.ok) close();
 };
 for (const [id, set] of [['rg-in', setIn], ['rg-out', setOut], ['rg-now', null]]) {

@@ -10,10 +10,9 @@ fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ launchResolve
 fs.writeFileSync(path.join(dir, 'state.json'), '{}');
 const evalFile = path.join(dir, 'check.js');
 fs.writeFileSync(evalFile, `(async () => {
-  presets = ['H.264 Review'];
   const result = await pilot.encoder('addGroup', { name: 'Review exports', preset: 'H.264 Review', dir: 'D:/Exports', copyEnabled: false });
   if (!result.ok) throw Error(result.error);
-  enc = (await pilot.getInitial()).encoder; go('encoder'); renderEncoder();
+  resolveQueue.update((await pilot.getInitial()).encoder); go('encoder');
   const card = () => document.querySelector('[data-g="' + result.result.id + '"]');
   const row = () => card().querySelector('.g-copy-dir').parentElement;
   if (getComputedStyle(row()).display !== 'none') throw Error('Copy destination visible when off');

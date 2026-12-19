@@ -203,7 +203,7 @@ function fitSize(w, h, maxW, maxH, upscale) {
 
 // The FFmpeg arguments for one file. lut: { name, kind } of the LUT in FFmpeg's working folder
 // (a plain name, so no path has to survive FFmpeg's filter escaping; see HandBrake.encodeLut).
-function ffmpegArgs(d, probe, { input, output, lut }) {
+function ffmpegArgs(d, probe, { input, output, lut, range }) {
   const v = probe.video || {};
   const vf = [];
   if (d.deint) vf.push(`${d.deint.filter}=mode=${d.deint.bob ? 'send_field' : 'send_frame'}:deint=${d.deint.all ? 'all' : 'interlaced'}`);
@@ -221,7 +221,11 @@ function ffmpegArgs(d, probe, { input, output, lut }) {
   vf.push('scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int', `format=${outPixFmt(d.family, d.bits)}`,
     'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709');
 
-  const args = ['-hide_banner', '-nostdin', '-y', '-i', input, '-map', v.index != null ? `0:${v.index}` : '0:v:0'];
+  const args = ['-hide_banner', '-nostdin', '-y'];
+  if (range) args.push('-ss', range.start.toFixed(6));
+  args.push('-i', input);
+  if (range) args.push('-t', range.duration.toFixed(6));
+  args.push('-map', v.index != null ? `0:${v.index}` : '0:v:0');
   const sources = d.tracks === 'all' ? probe.audio : probe.audio.slice(0, 1);
   const audioArgs = [];
   let n = 0;

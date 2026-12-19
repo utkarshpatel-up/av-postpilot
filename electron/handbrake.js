@@ -13,6 +13,7 @@ const { readPreset, readLut, describePreset, parseProbe, ffmpegArgs } = require(
 const ffmpegTools = require('./ffmpeg');
 
 const VIDEO = new Set(['.mov', '.mp4']);
+const FILE_VIDEO = /\.(mov|mp4|mxf|m4v|avi|mkv|mts|m2ts|wmv|mpg|mpeg|webm)$/i;
 const JUNK = new Set(['thumbs.db', 'desktop.ini']);
 const LCS_MIN = 30;   // shortest shared run of characters that counts as a name match
 const LONG_PATH = 240;  // HandBrakeCLI cannot open paths around 250+ characters; keep a margin
@@ -224,6 +225,43 @@ class HandBrake {
   }
   changed() { this.onChange?.(this.summary()); }
 
+  // Prepare one queue item with the same preset and LUT path as the folder converter.
+  prepareQueued(presetFile, lutFile) {
+    const preset = presetName(presetFile);
+    if (lutFile) return { preset, lut: this.checkLut(lutFile, presetFile) };
+    const cli = findCli(this.getSettings().cliPath);
+    if (!cli) throw Error('HandBrakeCLI was not found. Choose it in HandBrake settings.');
+    return { preset, cli };
+  }
+
+  stageLut(lut) {
+    this.lutRun = { ...lut, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'pp-lut-')) };
+    fs.copyFileSync(lut.file, path.join(this.lutRun.dir, LUT_NAME));
+  }
+
+  clearLut() {
+    if (this.lutRun) {
+      const { dir } = this.lutRun;
+      this.lutRun = null;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  async encodeQueued(item, presetFile, { preset, cli, lut }) {
+    this.outputRoot = path.dirname(item.dest);
+    try {
+      if (lut) this.stageLut(lut);
+      this.report(`[CONVERT] ${item.src} -> ${item.dest} · ${preset}${lut ? ` · LUT ${lut.name}` : ''}`);
+      await this.convert(item, cli, presetFile, preset);
+      this.report(`[DONE] ${item.dest}`);
+    } catch (err) {
+      this.report(`[ERROR] ${err.detail || err.message}`);
+      throw err;
+    } finally {
+      this.clearLut();
+    }
+  }
+
   // Checks the settings; returns { cfg, cli, preset } or throws with a message for the page.
   check(needCli = true) {
     const s = { ...DEFAULTS, ...this.getSettings() };
@@ -297,8 +335,7 @@ class HandBrake {
         this.report(`From preset:  ${lut.plan.summary.join(', ')}`);
         if (lut.plan.ignored.length) this.report(`Not used:     ${lut.plan.ignored.join('; ')}`);
         // FFmpeg reads a copy, made once: the LUT can't change halfway through the run
-        this.lutRun = { ...lut, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'pp-lut-')) };
-        fs.copyFileSync(lut.file, path.join(this.lutRun.dir, LUT_NAME));
+        this.stageLut(lut);
       } else this.report(`HandBrakeCLI: ${cli}`);
       this.report(`Mode:         ${cfg.convertSatsangs ? 'Convert everything' : `Clips for Insert only, then ${cfg.copyMp4 ? 'copy' : 'move'} H264 recordings from ${cfg.h264Dir}`}`);
       // Mirror the folders first (empty ones too) so the H264 step can find its targets.
@@ -321,7 +358,7 @@ class HandBrake {
       this.report(`[ERROR] ${err.message}`);
       this.log('error', `HandBrake: ${err.message}`);
     }
-    if (this.lutRun) { fs.rmSync(this.lutRun.dir, { recursive: true, force: true }); this.lutRun = null; }
+    this.clearLut();
     const stopped = this.stopping;
     this.items.filter((i) => i.state === 'waiting').forEach((i) => { i.state = 'skipped'; i.reason = 'stopped'; });
     this.running = false; this.stopping = false; this.finishedAt = Date.now();
@@ -399,7 +436,12 @@ class HandBrake {
   encode(item, cli, presetFile, preset, input, out) {
     return new Promise((resolve, reject) => {
       const args = ['-i', input, '-o', out, '--preset-import-file', presetFile, '--preset', preset];
-      const command = `${cli} ${args.map((a) => `"${a}"`).join(' ')}`;
+      if (item.range) {
+      const { inFrame, outFrame, fps } = item.range;
+      const pts = (frames) => Math.round(frames * 90000 / fps);
+      args.push('--start-at', `pts:${pts(inFrame)}`, '--stop-at', `pts:${pts(outFrame + 1) - pts(inFrame)}`);
+    }
+    const command = `${cli} ${args.map((a) => `"${a}"`).join(' ')}`;
       // Everything HandBrakeCLI prints (stdout + stderr) goes to its own log next to the report,
       // progress lines at most once a minute; the cause is often far above the "Encode failed" footer.
       const logFile = this.reportFile ? this.reportFile.replace(/\.txt$/, `_${item.id}_handbrake.log`) : null;
@@ -478,7 +520,9 @@ class HandBrake {
     const log = (text) => { if (logFile) try { fs.appendFileSync(logFile, text); } catch { /* the report still has the rest */ } };
     const probe = parseProbe(await this.ffmpegProbe(ffmpeg, input, dir));
     if (!probe.video) throw Error('FFmpeg found no video in this file');
-    const args = ffmpegArgs(plan, probe, { input, output: out, lut: { name: LUT_NAME, kind } });
+    const range = item.range && { start: item.range.inSec, duration: (item.range.outFrame - item.range.inFrame + 1) / item.range.fps };
+    if (range) probe.duration = range.duration;
+    const args = ffmpegArgs(plan, probe, { input, output: out, range, lut: { name: LUT_NAME, kind } });
     const command = `${ffmpeg} ${args.map((a) => `"${a}"`).join(' ')}`;
     log(`FFmpeg: ${ffmpeg}\nLUT: ${this.lutRun.file}\nFrom preset: ${plan.summary.join(', ')}\nCommand (in ${dir}): ${command}\n\n`);
     return new Promise((resolve, reject) => {
@@ -555,4 +599,4 @@ class HandBrake {
   }
 }
 
-module.exports = { bundledCli, HandBrake, DEFAULTS, presetName, planConvert, planH264, plannedLister, findCli, lcsLen, mkdirp, lutSummary, ffmpegGpuFailure };
+module.exports = { FILE_VIDEO, bundledCli, HandBrake, DEFAULTS, presetName, planConvert, planH264, plannedLister, findCli, lcsLen, mkdirp, lutSummary, ffmpegGpuFailure };

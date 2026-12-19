@@ -16,6 +16,7 @@ const { SceneQueue } = require('./scenequeue');
 const { NightQueue } = require('./nightqueue');
 const { Encoder } = require('./encoder');
 const { Updater, unsupportedReason, installGate } = require('./updater');
+const { HandBrakeEncoder } = require('./handbrake-encoder');
 const { HandBrake, DEFAULTS: HANDBRAKE_DEFAULTS, presetName: handbrakePreset, findCli: findHandbrakeCli, bundledCli, lutSummary } = require('./handbrake');
 const { MediaPreview } = require('./media-preview');
 const { handbrakeCli: handbrakePin } = require('../package.json');
@@ -55,7 +56,7 @@ const RESOLVE_PREFS = process.platform === 'darwin'
 
 const DEFAULTS = {
   resolvePath: process.platform === 'darwin' ? '/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve' : 'C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\Resolve.exe',
-  launchResolve: process.platform !== 'darwin',
+  launchResolve: true,
   startHidden: false,
   clipInfo: false,
   clipInfoKey: 'Control+Alt+I',
@@ -175,6 +176,10 @@ const status = { resolveRunning: false, connected: false, scriptingOff: false, p
 
 function isResolveRunning() {
   return new Promise((resolve) => {
+    if (process.platform === 'darwin') {
+      execFile('/usr/bin/pgrep', ['-x', 'Resolve'], (err) => resolve(!err));
+      return;
+    }
     execFile('tasklist', ['/FI', 'IMAGENAME eq Resolve.exe', '/NH', '/FO', 'CSV'], { windowsHide: true },
       (err, out) => resolve(!err && /"Resolve\.exe"/i.test(out)));
   });
@@ -195,7 +200,9 @@ async function launchResolve() {
     return;
   }
   log('info', 'Opening DaVinci Resolve…');
-  spawn(settings.resolvePath, [], { detached: true, stdio: 'ignore', cwd: path.dirname(settings.resolvePath) }).unref();
+  const child = spawn(settings.resolvePath, [], { detached: true, stdio: 'ignore', cwd: path.dirname(settings.resolvePath) });
+  child.once('error', (err) => log('error', `Could not open DaVinci Resolve: ${err.message}`));
+  child.unref();
 }
 
 let lastConnected = null;
@@ -467,6 +474,15 @@ const handbrake = new HandBrake({
   onQueueDone: afterQueue,
 });
 
+const handbrakeEncoder = new HandBrakeEncoder({
+  getSettings: () => settings.handbrake, log, notifier,
+  defaultReportDir: path.join(DATA, 'handbrake-reports'),
+  loadState: () => state.handbrakeEncoder,
+  saveState: (queue) => { state.handbrakeEncoder = queue; writeJson(STATE_FILE, state); },
+  onChange: () => send('handbrake-encoder', handbrakeEncoder.summary()),
+  onQueueDone: afterQueue,
+});
+
 // MTS Stitch: joins AVCHD recordings the camera split into several clips. Only reads the card.
 const mtsStitcher = new MtsStitcher({ getSettings: () => settings.mtsStitch, log, onChange: (m) => send('mts', m) });
 
@@ -686,7 +702,7 @@ ipcMain.handle('library-backup', async (_e, action, options = {}) => {
 });
 // Automatic updates: never installs while anything is running or unsaved (install() asks this).
 function updateBusyReason() {
-  if (stabilization.running || encoder.running || night.running || sceneQueue.running || handbrake.running || mtsStitcher.running || autosaver.running || databaseBackup.running) return 'Finish or stop the running operation first, then restart to update';
+  if (stabilization.running || encoder.running || night.running || sceneQueue.running || handbrake.running || handbrakeEncoder.running || mtsStitcher.running || autosaver.running || databaseBackup.running) return 'Finish or stop the running operation first, then restart to update';
   if (status.rendering || renders.active || renders.settling || renders.hdBatch || renders.finished.length || renders.pendingCopies) return 'Wait for the current render to finish, then restart to update';
   if (premiere.busy || bridge.busy || quietLift.busy || feedback.busy || mediaPreview.child) return 'Wait for the current job to finish, then restart to update';
   if (shutdownAt) return 'Cancel the planned shutdown first, then restart to update';
@@ -726,7 +742,7 @@ ipcMain.handle('update', async (_e, { action } = {}) => {
 });
 ipcMain.handle('get-initial', () => ({
   settings, status, autosave: autosaver.summary(), log: logLines, platform: process.platform,
-  scene: sceneQueue.summary(), encoder: encoder.summary(), night: night.summary(), handbrake: handbrake.summary(), renders: renders.summary(), shutdownAt, shutdownReason,
+  scene: sceneQueue.summary(), encoder: encoder.summary(), night: night.summary(), handbrake: handbrake.summary(), handbrakeEncoder: handbrakeEncoder.summary(), renders: renders.summary(), shutdownAt, shutdownReason,
   pc: os.hostname(), version: app.getVersion(), update: updater.summary(),
 }));
 ipcMain.handle('stabilize', async (_e, args) => {
@@ -961,7 +977,7 @@ ipcMain.handle('night', async (_e, { action, args = {} }) => {
 ipcMain.handle('shutdown-cancel', () => cancelShutdown());
 
 // ------------------------------------------------------------------ encoder
-const ENC_ACTIONS = {
+const encoderActions = (encoder) => ({
   addGroup: (a) => encoder.addGroup(a),
   updateGroup: (a) => encoder.updateGroup(a.id, a.fields),
   removeGroup: (a) => encoder.removeGroup(a.id),
@@ -970,7 +986,9 @@ const ENC_ACTIONS = {
   removeItem: (a) => encoder.removeItem(a.group, a.id),
   clearFinished: () => encoder.clearFinished(),
   stop: () => encoder.stop(),
-};
+});
+const ENC_ACTIONS = encoderActions(encoder);
+const HANDBRAKE_ENCODER_ACTIONS = encoderActions(handbrakeEncoder);
 ipcMain.handle('encoder', async (_e, { action, args }) => {
   if (stabilization.running && action === 'start') return { ok: false, error: 'Finish stabilization first' };
   if (night.running && action === 'start') return { ok: false, error: 'The night queue is running' };
@@ -991,6 +1009,33 @@ ipcMain.handle('encoder', async (_e, { action, args }) => {
     return { ok: false, error: err.message };
   }
 });
+ipcMain.handle('handbrake-encoder', async (_e, { action, args = {} }) => {
+  try {
+    if (action === 'start') {
+      if (handbrake.running) return { ok: false, error: 'Finish the folder conversion first' };
+      if (shutdownAt) return { ok: false, error: 'Cancel the shutdown countdown before starting the queue' };
+      return new Promise((resolve, reject) => {
+        handbrakeEncoder.start(() => resolve({ ok: true, started: true })).then(resolve, reject);
+      });
+    }
+    if (action === 'pick-presets') {
+      const result = await dialog.showOpenDialog(win, {
+        title: 'Load exported HandBrake presets', properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'HandBrake preset', extensions: ['json'] }],
+      });
+      const presets = [], errors = [];
+      for (const file of result.filePaths) {
+        try { presets.push({ file, name: handbrakePreset(file).trim() }); }
+        catch (err) { errors.push(`${path.basename(file)}: ${err.message}`); }
+      }
+      return { ok: true, presets, errors };
+    }
+    const fn = Object.hasOwn(HANDBRAKE_ENCODER_ACTIONS, action) && HANDBRAKE_ENCODER_ACTIONS[action];
+    if (!fn) return { ok: false, error: 'Unknown HandBrake Encoder action' };
+    return { ok: true, result: await fn(args) };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+
 ipcMain.handle('handbrake', async (_e, { action, args = {} }) => {
   try {
     if (action === 'summary') return { ok: true, ...handbrake.summary() };
@@ -1006,6 +1051,7 @@ ipcMain.handle('handbrake', async (_e, { action, args = {} }) => {
     }
     if (action === 'preview') return { ok: true, ...handbrake.preview() };
     if (action === 'start') {
+      if (handbrakeEncoder.running) return { ok: false, error: 'Finish the HandBrake Encoder queue first' };
       // Answer straight away: a folder of satsangs can take all night.
       const r = handbrake.start();
       return Promise.race([r, new Promise((res) => setTimeout(() => res({ ok: true, started: true }), 300))]);
@@ -1305,7 +1351,7 @@ ipcMain.handle('rename-series', async (_e, { seriesInfo, form }) => {
 
 // ------------------------------------------------------------------ start
 // The shortcut was clicked while PostPilot was already running (e.g. in the
-// tray after Resolve was closed): bring the window back AND open Resolve.
+// tray after Resolve was closed): bring the window back and honor the startup setting.
 app.on('second-instance', () => {
   showWindow();
   if (settings.launchResolve) launchResolve();
@@ -1314,7 +1360,7 @@ app.on('before-quit', e => {
   if (stabilization.running) { e.preventDefault(); log('warn', 'Stop after the current clip and wait for stabilization before quitting'); showWindow(); return; }
   if (encoder.running) { e.preventDefault(); log('warn', 'Stop Encoder and wait for the current file and project cleanup before quitting'); showWindow(); return; }
   if (databaseBackup.running) { e.preventDefault(); log('warn', 'Wait for the library backup to finish before quitting'); showWindow(); return; }
-  if (handbrake.running) { e.preventDefault(); log('warn', 'Stop the HandBrake conversion before quitting'); showWindow(); return; }
+  if (handbrake.running || handbrakeEncoder.running) { e.preventDefault(); log('warn', 'Stop the HandBrake conversion before quitting'); showWindow(); return; }
   if (mtsStitcher.running) { e.preventDefault(); log('warn', 'Cancel MTS Stitch before quitting'); showWindow(); return; }
   if (quietLift.busy) { e.preventDefault(); log('warn', 'Wait for Quiet Lift to finish before quitting'); showWindow(); return; }
   if (feedback.busy) { e.preventDefault(); log('warn', 'Wait for Feedback Cutter to finish before quitting'); showWindow(); return; }
