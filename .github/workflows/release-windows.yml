@@ -1,15 +1,5 @@
-name: Publish Windows release
-# Pushing a tag like v3.4.0 (must equal package.json "version") builds the Windows installer and
-# publishes it as a stable GitHub release together with latest.yml and the .blockmap, which
-# installed copies read to update themselves. See docs/RELEASING.md.
-on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing release tag to build and attach the portable ZIP to (e.g. v3.4.0)'
-        required: true
+name: Windows PR preview
+on: workflow_dispatch
 jobs:
   windows:
     runs-on: windows-latest
@@ -18,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: b9b572bfe3b17c1a46ae20a8d434a17d8290abf2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -28,12 +18,6 @@ jobs:
         with:
           python-version: '3.14'
           architecture: x64
-      - name: Tag must match package.json version
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
-          [ "$tag" = "v$version" ] || { echo "Tag $tag does not match version $version"; exit 1; }
       - run: npm ci
       - run: npm test
       - name: Fetch HandBrakeCLI and FFmpeg, build the audio engine
@@ -43,24 +27,13 @@ jobs:
           node scripts/build-feedback-engine.js
         env:
           FEEDBACK_ENGINE_PYTHON: ${{ steps.python.outputs.python-path }}
-      # --publish always: uploads AV-PostPilot-<version>-Windows-Setup.exe, its .blockmap and latest.yml
-      # to the release for this tag (created as a published, non-draft, non-prerelease release).
-      - if: github.event_name == 'push'
-        run: npx electron-builder --win nsis --x64 --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Check the update files are all there
-        if: github.event_name == 'push'
-        shell: bash
-        run: ls dist/latest.yml dist/AV-PostPilot-*-Windows-Setup.exe dist/AV-PostPilot-*-Windows-Setup.exe.blockmap
-      # Every Windows build also gets a portable ZIP (no auto-update; latest.yml is not touched).
-      - run: npm run dist:zip
+      - name: Build installer and portable ZIP
+        run: npx electron-builder --win nsis zip --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          FEEDBACK_ENGINE_PYTHON: ${{ steps.python.outputs.python-path }}
-      - name: Attach the portable ZIP to the release
+      - name: Save PR preview
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.inputs.tag || github.ref_name }}" dist/AV-PostPilot-*-Windows-Portable.zip --clobber
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "windows-pr17-${{ github.run_id }}" dist/*.exe dist/*.zip --draft --target "$(git rev-parse HEAD)" --title "Windows preview for PR #17 (b9b572b)" --notes "Installer and portable ZIP for testing PR #17."
